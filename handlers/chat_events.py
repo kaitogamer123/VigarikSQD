@@ -226,7 +226,12 @@ async def _in_chat(bot: Bot, chat_id: int, user_id: int):
         cm = await bot.get_chat_member(chat_id, user_id)
     except TelegramBadRequest as e:
         text = str(e).lower()
-        if "user not found" in text or "participant_id_invalid" in text:
+        if (
+            "user not found" in text
+            or "member not found" in text
+            or "participant_id_invalid" in text
+            or "user_not_participant" in text
+        ):
             return False
         return None
     except Exception:
