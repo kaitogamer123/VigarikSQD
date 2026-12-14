@@ -975,6 +975,8 @@ def lft_leaders_with_free_slot() -> list:
              AND COALESCE(l.hidden, 0) = 0
              AND EXISTS (SELECT 1 FROM league_members m
                          WHERE m.league_id = l.id AND m.user_id IS NULL)
+             AND (SELECT COUNT(*) FROM league_members m2
+                  WHERE m2.league_id = l.id AND m2.user_id IS NOT NULL) < 4
            ORDER BY l.id"""
     ).fetchall()
     conn.close()

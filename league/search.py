@@ -90,7 +90,7 @@ def _card_text(user_id: int, lft_row, member) -> str:
     tag = "@тестер" if hidden else ((member or {}).get("player_tag") or "—")
     trophies = int((member or {}).get("trophies") or 0)
     lines = [
-        "🔎 <b>Игрок в поиске</b>",
+        "🔎 <b>Игрок в поиске команды</b>",
         "",
         f"👤 Ник: <b>{hd.quote(str(nick))}</b>",
         f"🏷 Тег: <b>{hd.quote(str(tag))}</b>",
@@ -116,12 +116,17 @@ def _own_kb() -> InlineKeyboardMarkup:
 
 def _has_free_slot(league_id: int) -> bool:
     conn = get_connection()
+    # Состав 4/4 — свободных мест нет, даже если в таблице остались «пустые» строки.
+    occupied = conn.execute(
+        "SELECT COUNT(*) FROM league_members WHERE league_id = ? AND user_id IS NOT NULL",
+        (int(league_id),),
+    ).fetchone()[0]
     row = conn.execute(
         "SELECT 1 FROM league_members WHERE league_id = ? AND user_id IS NULL LIMIT 1",
         (int(league_id),),
     ).fetchone()
     conn.close()
-    return bool(row)
+    return bool(row) and int(occupied) < 4
 
 
 def _in_any_league(user_id: int) -> bool:
@@ -217,7 +222,7 @@ def _list_text(page: int, total: int) -> str:
     if total <= 0:
         return "📭 Сейчас никто не ищет команду."
     pages = max(1, (total + LFT_PAGE_SIZE - 1) // LFT_PAGE_SIZE)
-    return f"🔎 <b>Игроки в поиске</b> (стр. {page + 1}/{pages})\n\nВыбери игрока:"
+    return f"🔎 <b>Игроки в поиске команды</b> (стр. {page + 1}/{pages})\n\nВыбери игрока:"
 
 
 async def _show_list(message: Message, page: int = 0, edit: bool = False,

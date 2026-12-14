@@ -269,7 +269,11 @@ def _summary_block(summary: dict) -> str:
         return "📭 Боёв за этот период в истории нет."
 
     wins = summary.get("wins", 0)
-    winrate = round(wins / count * 100) if count else 0
+    losses = summary.get("losses", 0)
+    draws = summary.get("draws", 0)
+    # Винрейт считаем только по боям с известным исходом (без «other»).
+    decided = wins + losses + draws
+    winrate = round(wins / decided * 100) if decided else 0
     trop = summary.get("trophies", 0)
     trop_emoji = "📈" if trop >= 0 else "📉"
     stars = summary.get("stars", 0)

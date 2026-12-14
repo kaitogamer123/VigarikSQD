@@ -260,6 +260,61 @@ async def _presence_in_network(bot: Bot, user_id: int, home_clan: str = None, ex
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#   «Призраки»: незарегистрированные, которых уже нет ни в одном чате сети
+# ═══════════════════════════════════════════════════════════════════════════
+
+async def purge_ghost_members(bot: Bot, clan: str = None) -> dict:
+    """Чистит базу от незарегистрированных, которых нет в чатах сети.
+
+    • нет ни в одном чате сети (ответ Telegram точный) -> запись удаляется;
+    • есть в сети, но не в чате «своего» клана -> клан исправляется на тот чат,
+      где человек реально сидит;
+    • Telegram не смог ответить (None) -> не трогаем.
+    Зарегистрированных, владельцев и администрацию функция не касается
+    (их ведёт суточная чистка с переносом в old_memb).
+    """
+    result = {"removed": [], "moved": [], "unknown": 0}
+    try:
+        members = await get_all_members()
+    except Exception:
+        logger.exception("ghost purge: не удалось прочитать members")
+        return result
+
+    for m in members:
+        if not m.get("user_id") or m.get("registered") == 1 or _is_protected(m):
+            continue
+        if clan is not None and m.get("clan") != clan:
+            continue
+        uid = int(m["user_id"])
+        try:
+            present = await _presence_in_network(bot, uid, home_clan=m.get("clan"))
+            if present is None:
+                result["unknown"] += 1
+            elif present is False:
+                await remove_member(uid)
+                result["removed"].append(m)
+            else:
+                home = m.get("clan")
+                home_chat = (CLAN_CHATS.get(home) or {}).get("chat_id") if home else None
+                if home_chat is not None and await _in_chat(bot, home_chat, uid) is False:
+                    for key, data in CLAN_CHATS.items():
+                        if await _in_chat(bot, data["chat_id"], uid) is True:
+                            await upsert_member(user_id=uid, clan=key, registered=0)
+                            result["moved"].append(m)
+                            break
+        except Exception:
+            logger.exception(f"ghost purge: ошибка на ID {uid}")
+        await asyncio.sleep(0.1)
+
+    if result["removed"] or result["moved"]:
+        logger.info(
+            f"ghost purge ({clan or 'все кланы'}): удалено {len(result['removed'])}, "
+            f"перенесено {len(result['moved'])}, без ответа {result['unknown']}"
+        )
+    return result
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #   Возвращение: восстановление из old_memb + подтверждение «Да/Нет»
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -454,27 +509,35 @@ async def run_departed_cleanup(bot: Bot) -> dict:
         await asyncio.sleep(0.1)
 
     checked = stats["checked"]
-    if checked >= 10 and (
-        len(departed) > checked * MAX_DEPARTED_SHARE or unknown > checked * MAX_UNKNOWN_SHARE
-    ):
+    # Порог «подозрительности» считаем только по ЗАРЕГИСТРИРОВАННЫМ: незарегистрированных
+    # накопилось много, и раньше из-за них чистка каждый раз отменялась целиком.
+    reg_checked = sum(1 for m in candidates if _is_registered(m))
+    reg_departed = [m for m in departed if _is_registered(m)]
+    if checked >= 10 and unknown > checked * MAX_UNKNOWN_SHARE:
+        stats["aborted"] = True
+        logger.error(f"old_memb cleanup ОТМЕНЁН: Telegram не ответил по {unknown} из {checked}")
+        return stats
+    if reg_checked >= 10 and len(reg_departed) > reg_checked * MAX_DEPARTED_SHARE:
         stats["aborted"] = True
         logger.error(
-            f"old_memb cleanup ОТМЕНЁН: проверено {checked}, ушедших {len(departed)}, неизвестно {unknown}"
+            f"old_memb cleanup (зарегистрированные) ОТМЕНЁН: проверено {reg_checked}, "
+            f"ушедших {len(reg_departed)}, неизвестно {unknown}"
         )
         try:
             from utils.admin_logger import log_admin_action
             await log_admin_action(
                 bot=bot, admin_id=0, admin_name="Система Контроля",
                 action_text=(
-                    f"⚠️ Ежедневная чистка участников ОТМЕНЕНА как подозрительная: "
-                    f"проверено {checked}, «ушедших» {len(departed)}, без ответа Telegram {unknown}. "
+                    f"⚠️ Ежедневная чистка зарегистрированных ОТМЕНЕНА как подозрительная: "
+                    f"проверено {reg_checked}, «ушедших» {len(reg_departed)}, без ответа Telegram {unknown}. "
                     f"Проверь, что бот админ во всех чатах сети."
                 ),
                 clan_key="main_admin",
             )
         except Exception:
             pass
-        return stats
+        # Незарегистрированных всё равно чистим — терять там нечего.
+        departed = [m for m in departed if not _is_registered(m)]
 
     touched_clans, archived_names = set(), []
     for m in departed:

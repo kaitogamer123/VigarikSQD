@@ -22,6 +22,9 @@ NEXT_UPDATE_TIME = datetime.now() + timedelta(hours=1)
 # Уведомление о переходе игрока между кланами сети шлём в админ-чат один раз
 # до перезапуска процесса (иначе ежечасный цикл спамил бы один и тот же переход).
 _NOTIFIED_CLAN_MOVES: set = set()
+# user_id -> число подряд проверок, когда у игрока нет клуба (кик из игры)
+_NO_CLUB_STRIKES: dict = {}
+NO_CLUB_CONFIRMATIONS = 2
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
@@ -218,7 +221,25 @@ async def auto_update_trophies_task(bot: Bot) -> None:
 
                     # Удаляем только при двух достоверных непустых тегах. Ошибка API
                     # либо пустой конфиг не должны случайно удалить участника.
-                    if api_club_tag and configured_tag and api_club_tag != configured_tag:
+                    # Кикнули из клуба и нигде не состоит: API отдаёт профиль без club.
+                    # Раньше такой игрок вообще не обрабатывался и оставался в списках.
+                    # Для защиты от сбоев подтверждаем в двух подряд идущих проверках.
+                    no_club_confirmed = False
+                    if api_club_tag:
+                        _NO_CLUB_STRIKES.pop(int(user_id), None)
+                    elif configured_tag:
+                        strikes = _NO_CLUB_STRIKES.get(int(user_id), 0) + 1
+                        _NO_CLUB_STRIKES[int(user_id)] = strikes
+                        if strikes >= NO_CLUB_CONFIRMATIONS:
+                            no_club_confirmed = True
+                            _NO_CLUB_STRIKES.pop(int(user_id), None)
+                        else:
+                            logger.info(
+                                f"Игрок {member.get('game_nick')} ({tag}) без клуба "
+                                f"({strikes}/{NO_CLUB_CONFIRMATIONS}), ждём повторной проверки."
+                            )
+
+                    if no_club_confirmed or (api_club_tag and configured_tag and api_club_tag != configured_tag):
                         # Переход между Squad/Academy/Events не является выходом
                         # из сети. Не удаляем и не кикаем: окончательное действие
                         # выберет администрация после входа игрока в новый чат.

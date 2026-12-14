@@ -110,6 +110,20 @@ async def edit_list_show_members(callback: CallbackQuery, state: FSMContext):
         return
     await state.update_data(selected_clan=clan)
 
+    # Чистим «призраков»: незарегистрированных, которых уже нет в чатах сети.
+    purge_note = ""
+    try:
+        from handlers.chat_events import purge_ghost_members
+        purged = await purge_ghost_members(callback.bot, clan)
+        if purged["removed"] or purged["moved"]:
+            purge_note = (
+                f"🧹 Убрано лишних (нет в чатах, не зарегистрированы): {len(purged['removed'])}"
+                + (f"; перенесено в другой клан: {len(purged['moved'])}" if purged["moved"] else "")
+                + "\n"
+            )
+    except Exception as e:
+        logger.error(f"Очистка лишних участников не удалась: {e}")
+
     members = await get_clan_members(clan)
     all_db = await get_all_members()
     unregistered_in_clan = [m for m in all_db if m.get("clan") == clan and not m.get("game_nick")]
@@ -129,6 +143,8 @@ async def edit_list_show_members(callback: CallbackQuery, state: FSMContext):
         twinks = []
 
     lines = [f"<b>Редактирование списка: {hd.quote(str(CLAN_DISPLAY.get(clan, clan)).upper())}</b>\n"]
+    if purge_note:
+        lines.append(purge_note)
 
     if not combined_members and not twinks:
         lines.append("<i>Список сейчас пуст.</i>")

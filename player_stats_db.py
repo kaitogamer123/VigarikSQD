@@ -13,6 +13,50 @@ def norm_tag(tag: str) -> str:
     return (tag or "").strip().upper().replace("#", "")
 
 
+# Итог боя для статистики. В режимах «Столкновение» API не отдаёт result,
+# только rank (место) — раньше такие бои попадали в «other» и портили винрейт.
+# Считаем по месту: соло — топ-4 победа, дуо — топ-2, трио — 1 место.
+# Вычисляется на лету в SQL, поэтому исправляет и уже сохранённые бои.
+_OUTCOME_SQL = """
+    CASE
+        WHEN result IN ('victory', 'defeat', 'draw') THEN result
+        WHEN rank IS NOT NULL AND mode = 'soloShowdown' THEN
+            CASE WHEN rank <= 4 THEN 'victory' ELSE 'defeat' END
+        WHEN rank IS NOT NULL AND mode = 'duoShowdown' THEN
+            CASE WHEN rank <= 2 THEN 'victory' ELSE 'defeat' END
+        WHEN rank IS NOT NULL AND mode = 'trioShowdown' THEN
+            CASE WHEN rank <= 1 THEN 'victory' ELSE 'defeat' END
+        ELSE 'other'
+    END
+"""
+
+
+def _find_my_brawler(battle: Dict[str, Any], player_tag: str) -> str:
+    """Имя бравлера игрока в бою (teams — 3v3/5v5, players — Столкновение/дуэли)."""
+    tag = norm_tag(player_tag)
+    candidates: List[Dict[str, Any]] = []
+    for team in battle.get("teams") or []:
+        candidates.extend(team or [])
+    candidates.extend(battle.get("players") or [])
+    for p in candidates:
+        if not isinstance(p, dict) or norm_tag(p.get("tag")) != tag:
+            continue
+        brawler = p.get("brawler")
+        if isinstance(brawler, dict) and brawler.get("name"):
+            return str(brawler["name"])
+        brawlers = p.get("brawlers")  # дуэли: список из нескольких бравлеров
+        if isinstance(brawlers, list) and brawlers and isinstance(brawlers[0], dict):
+            return str(brawlers[0].get("name") or "")
+    return ""
+
+
+def _is_star_player(battle: Dict[str, Any], player_tag: str) -> int:
+    star = battle.get("starPlayer")
+    if isinstance(star, dict) and norm_tag(star.get("tag")) == norm_tag(player_tag):
+        return 1
+    return 0
+
+
 def _battle_time_iso(raw: str) -> Optional[str]:
     if not raw:
         return None
@@ -97,6 +141,8 @@ async def init_player_stats_db(force: bool = False) -> None:
         )
         for table, column, ddl in (
             ("battles", "ranked_elo_change", "INTEGER"),
+            ("battles", "brawler", "TEXT DEFAULT ''"),
+            ("battles", "star_player", "INTEGER DEFAULT 0"),
             ("players_tracked", "last_ranked_elo", "INTEGER DEFAULT 0"),
             ("players_tracked", "last_trophies", "INTEGER DEFAULT 0"),
         ):
@@ -191,6 +237,8 @@ async def save_battlelog(
             int(battle.get("duration") or 0),
             trophy_change,
             ranked_elo_change,
+            _find_my_brawler(battle, tag),
+            _is_star_player(battle, tag),
         ))
 
     if not rows:
@@ -230,8 +278,8 @@ async def save_battlelog(
                 """
                 INSERT INTO battles
                 (player_tag, battle_time, mode, map, battle_type, result, rank,
-                 duration, trophy_change, ranked_elo_change)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 duration, trophy_change, ranked_elo_change, brawler, star_player)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(player_tag, battle_time, mode, map) DO UPDATE SET
                     battle_type = excluded.battle_type,
                     result = excluded.result,
@@ -240,8 +288,14 @@ async def save_battlelog(
                     trophy_change = COALESCE(excluded.trophy_change,
                                              battles.trophy_change),
                     ranked_elo_change = COALESCE(excluded.ranked_elo_change,
-                                                 battles.ranked_elo_change)
-                WHERE (excluded.trophy_change IS NOT NULL
+                                                 battles.ranked_elo_change),
+                    brawler = CASE WHEN COALESCE(excluded.brawler, '') != ''
+                                   THEN excluded.brawler ELSE battles.brawler END,
+                    star_player = MAX(COALESCE(battles.star_player, 0),
+                                      COALESCE(excluded.star_player, 0))
+                WHERE (COALESCE(excluded.brawler, '') != ''
+                       AND COALESCE(battles.brawler, '') = '')
+                   OR (excluded.trophy_change IS NOT NULL
                        AND COALESCE(battles.trophy_change, -999999)
                            != excluded.trophy_change)
                    OR (excluded.ranked_elo_change IS NOT NULL
@@ -415,7 +469,7 @@ async def get_window_summary(
     await init_player_stats_db()
     tag = norm_tag(player_tag)
     empty = {"count": 0, "wins": 0, "losses": 0, "draws": 0, "other": 0,
-             "trophies": 0, "elo": 0, "ranked": 0}
+             "trophies": 0, "elo": 0, "ranked": 0, "stars": 0}
     if not tag:
         return empty
 
@@ -433,23 +487,38 @@ async def get_window_summary(
 
     query = f"""
         SELECT COUNT(*) AS count,
-               SUM(CASE WHEN result = 'victory' THEN 1 ELSE 0 END) AS wins,
-               SUM(CASE WHEN result = 'defeat' THEN 1 ELSE 0 END) AS losses,
-               SUM(CASE WHEN result = 'draw' THEN 1 ELSE 0 END) AS draws,
-               SUM(CASE WHEN result NOT IN ('victory','defeat','draw') THEN 1 ELSE 0 END) AS other,
+               SUM(CASE WHEN outcome = 'victory' THEN 1 ELSE 0 END) AS wins,
+               SUM(CASE WHEN outcome = 'defeat' THEN 1 ELSE 0 END) AS losses,
+               SUM(CASE WHEN outcome = 'draw' THEN 1 ELSE 0 END) AS draws,
+               SUM(CASE WHEN outcome = 'other' THEN 1 ELSE 0 END) AS other,
+               COALESCE(SUM(star_player), 0) AS stars,
                COALESCE(SUM(trophy_change), 0) AS trophies,
                COALESCE(SUM(ranked_elo_change), 0) AS elo,
                SUM(CASE WHEN ranked_elo_change IS NOT NULL
                           OR LOWER(COALESCE(battle_type, '')) IN ('soloranked', 'teamranked')
                         THEN 1 ELSE 0 END) AS ranked
-        FROM battles WHERE {where}
+        FROM (SELECT *, {_OUTCOME_SQL} AS outcome FROM battles WHERE {where})
     """
     try:
         async with aiosqlite.connect(STATS_DB_PATH, timeout=20.0) as db:
             db.row_factory = aiosqlite.Row
             cur = await db.execute(query, params)
             row = await cur.fetchone()
-            return {key: (row[key] or 0) for key in empty} if row else empty
+            if not row:
+                return empty
+            summary = {key: (row[key] or 0) for key in empty}
+            # Самый частый бравлер за период.
+            cur = await db.execute(
+                f"SELECT brawler, COUNT(*) AS n FROM battles WHERE {where} "
+                "AND brawler IS NOT NULL AND brawler != '' "
+                "GROUP BY brawler ORDER BY n DESC LIMIT 1",
+                params,
+            )
+            top = await cur.fetchone()
+            if top:
+                summary["top_brawler"] = top["brawler"]
+                summary["top_brawler_games"] = top["n"]
+            return summary
     except Exception as e:
         logger.error(f"get_window_summary({tag}) error: {e}")
         return empty
@@ -487,7 +556,7 @@ async def get_recent_battles(player_tag: str, limit: int = 15) -> List[dict]:
             cur = await db.execute(
                 """
                 SELECT battle_time, mode, map, battle_type, result, rank,
-                       trophy_change, ranked_elo_change
+                       trophy_change, ranked_elo_change, brawler, star_player
                 FROM battles WHERE player_tag = ?
                 ORDER BY battle_time DESC LIMIT ?
                 """,
@@ -541,13 +610,13 @@ async def get_players_window_stats(
         SELECT
             player_tag AS tag,
             COUNT(*) AS count,
-            SUM(CASE WHEN result = 'victory' THEN 1 ELSE 0 END) AS wins,
-            SUM(CASE WHEN result = 'defeat' THEN 1 ELSE 0 END) AS losses,
-            SUM(CASE WHEN result = 'draw' THEN 1 ELSE 0 END) AS draws,
+            SUM(CASE WHEN outcome = 'victory' THEN 1 ELSE 0 END) AS wins,
+            SUM(CASE WHEN outcome = 'defeat' THEN 1 ELSE 0 END) AS losses,
+            SUM(CASE WHEN outcome = 'draw' THEN 1 ELSE 0 END) AS draws,
             COALESCE(SUM(trophy_change), 0) AS trophies,
             COALESCE(SUM(ranked_elo_change), 0) AS elo,
             MAX(battle_time) AS last_time
-        FROM battles WHERE {where}
+        FROM (SELECT *, {_OUTCOME_SQL} AS outcome FROM battles WHERE {where})
         GROUP BY player_tag
     """
     try:
