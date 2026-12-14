@@ -2,6 +2,7 @@
 import logging
 
 from aiogram import Router, F, Bot
+from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.markdown import html_decoration as hd
@@ -30,7 +31,7 @@ from utils.clan_account_service import (
     set_twink_role,
 )
 from .base import AdminStates
-from config import CLAN_DISPLAY, CLAN_TAGS, ROLE_LABELS, ROLES
+from config import ADMIN_CHAT_ID, CLAN_DISPLAY, CLAN_HEADER_EMOJI, CLAN_TAGS, OWNER_IDS, ROLE_LABELS, ROLES
 from services.api_service import get_player_profile
 
 logger = logging.getLogger(__name__)
@@ -508,26 +509,142 @@ async def process_edit_list_cancel(callback: CallbackQuery, state: FSMContext):
     await callback.answer("Редактирование отменено")
 
 
+async def _is_any_admin_user(user_id: int) -> bool:
+    if int(user_id) in (OWNER_IDS or ()):
+        return True
+    if get_admin_rights_from_file(user_id) is not None:
+        return True
+    member = await get_member(user_id)
+    return bool(member and is_any_admin(member))
+
+
+def _format_unregistered_line(m: dict) -> str:
+    uid = int(m["user_id"])
+    uname = m.get("username")
+    raw_name = m.get("first_name") or uname or "Игрок"
+    link = f'<a href="tg://user?id={uid}">{hd.quote(str(raw_name))}</a>'
+    uname_part = f" (@{hd.quote(str(uname))})" if uname else ""
+    return f"• {link}{uname_part} — <code>{uid}</code>"
+
+
+async def _send_html_chunks(message: Message, lines: list[str], header_cont: str) -> None:
+    chunks = []
+    current = ""
+    for line in lines:
+        addition = ("\n" if current else "") + line
+        if current and len(current) + len(addition) > 3800:
+            chunks.append(current)
+            current = f"{header_cont}\n{line}"
+        else:
+            current += addition
+    if current:
+        chunks.append(current)
+    for chunk in chunks:
+        await message.answer(chunk, parse_mode="HTML", disable_web_page_preview=True)
+
+
 @router.message(F.text == "👤 Участники без ников")
-async def unregistered_list(message: Message):
-    member = await get_member(message.from_user.id)
-    if not member or not is_any_admin(member):
+async def unregistered_list(message: Message, bot: Bot):
+    if not await _is_any_admin_user(message.from_user.id):
         await message.answer("⛔ Нет прав.")
         return
+    member = await get_member(message.from_user.id) or {}
     role = member.get("role", "member")
-    if role in ("president", "grand_vice_president", "grand_vice"):
+    if role in ("president", "grand_vice_president", "grand_vice") or message.from_user.id in (OWNER_IDS or ()):
         clan_to_search = None
     else:
         clan_to_search = member.get("clan")
+    try:
+        from handlers.chat_events import purge_ghost_members
+        await purge_ghost_members(bot, clan_to_search)
+    except Exception as e:
+        logger.error(f"purge_ghost_members error in unregistered_list: {e}")
     members = await get_unregistered_members(clan_to_search)
     if not members:
-        await message.answer("✅ Все участники успешно внесли свои игровые никнеймы!")
+        await message.answer("✅ Все участники в чатах зарегистрированы!")
         return
     clan_title = CLAN_DISPLAY.get(clan_to_search, "Все кланы")
-    lines = [f"Участники без игрового ника ({hd.quote(str(clan_title))}):\n"]
+    lines = [f"<b>Участники без игрового ника ({hd.quote(str(clan_title))}):</b>\n"]
     for m in members:
-        uname = m.get("username")
-        tg_name = f"@{hd.quote(str(uname))}" if uname else hd.quote(str(m.get("first_name") or "Игрок"))
         captured_clan = CLAN_DISPLAY.get(m.get("clan"), "Не определен")
-        lines.append(f"• {tg_name} — {m['user_id']} (Клан: {hd.quote(str(captured_clan))})")
-    await message.answer("\n".join(lines), parse_mode="HTML")
+        lines.append(f"{_format_unregistered_line(m)} — {hd.quote(str(captured_clan))}")
+    await _send_html_chunks(message, lines, "<i>Участники без игрового ника (продолжение):</i>")
+
+
+@router.message(Command(commands=["whoisntRegistr", "whoisntregistr", "who_isnt_registr"], ignore_case=True))
+async def cmd_who_isnt_registr(message: Message, bot: Bot):
+    """Список участников, которые реально есть в чатах сети, но не зарегистрированы в боте.
+    Работает только в чате администрации и в ЛС для любой администрации.
+    """
+    is_private = message.chat.type == "private"
+    is_admin_chat = bool(ADMIN_CHAT_ID) and int(message.chat.id) == int(ADMIN_CHAT_ID)
+    if not is_private and not is_admin_chat:
+        return
+
+    if not message.from_user or not await _is_any_admin_user(message.from_user.id):
+        if is_private:
+            await message.answer("⛔ Команда доступна только администрации.")
+        return
+
+    status_msg = await message.answer("⏳ Проверяю чаты сети и чищу лишних из базы...")
+
+    purged = {"removed": [], "moved": [], "unknown": 0}
+    try:
+        from handlers.chat_events import purge_ghost_members
+        purged = await purge_ghost_members(bot, clan=None)
+    except Exception as e:
+        logger.error(f"/whoisntRegistr: purge_ghost_members error: {e}")
+
+    all_db = await get_all_members()
+    unregistered = [
+        m for m in all_db
+        if m.get("user_id")
+        and (int(m.get("registered") or 0) != 1 or not (m.get("game_nick") or "").strip())
+    ]
+
+    try:
+        await status_msg.delete()
+    except Exception:
+        pass
+
+    lines = ["<b>📋 Есть в чатах, но не зарегистрированы в боте</b>"]
+    if purged["removed"] or purged["moved"]:
+        note_parts = []
+        if purged["removed"]:
+            note_parts.append(f"удалено лишних (нет в чатах): {len(purged['removed'])}")
+        if purged["moved"]:
+            note_parts.append(f"уточнён клан: {len(purged['moved'])}")
+        lines.append(f"🧹 {', '.join(note_parts)}")
+    if purged.get("unknown"):
+        lines.append(f"⚠️ Не удалось проверить в Telegram: {purged['unknown']}")
+    lines.append("")
+
+    if not unregistered:
+        lines.append("✅ Все участники, находящиеся в чатах кланов, зарегистрированы!")
+        await message.answer("\n".join(lines), parse_mode="HTML")
+        return
+
+    by_clan: dict[str, list[dict]] = {}
+    for m in unregistered:
+        key = m.get("clan") or "_other"
+        by_clan.setdefault(key, []).append(m)
+
+    ordered_keys = [k for k in ("squad", "academy", "events") if k in by_clan]
+    for k in by_clan:
+        if k not in ordered_keys:
+            ordered_keys.append(k)
+
+    for key in ordered_keys:
+        group = by_clan[key]
+        if key in CLAN_DISPLAY:
+            emoji = (CLAN_HEADER_EMOJI or {}).get(key, "🏰")
+            title = f"{emoji} {CLAN_DISPLAY[key]}"
+        else:
+            title = "❓ Клан не определён"
+        lines.append(f"<b>{hd.quote(str(title))} ({len(group)}):</b>")
+        for m in group:
+            lines.append(_format_unregistered_line(m))
+        lines.append("")
+
+    lines.append(f"Всего незарегистрированных в чатах: <b>{len(unregistered)}</b>")
+    await _send_html_chunks(message, lines, "<i>Незарегистрированные участники (продолжение):</i>")

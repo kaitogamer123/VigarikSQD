@@ -37,6 +37,7 @@ OWNER_COMMANDS = PRIVATE_COMMANDS + [
     BotCommand(command="start_season", description="Зафиксировать старт пуш-сезона"),
     BotCommand(command="check_season", description="Проверить итоги сезона"),
     BotCommand(command="set_tournament_topic", description="Настроить топик турниров"),
+    BotCommand(command="whoisntregistr", description="Кто в чатах, но не зарегистрирован"),
 ]
 
 
