@@ -42,7 +42,7 @@ from league.competitive import scrim_watchdog_task
 from game_database import init_game_db
 from player_stats_db import init_player_stats_db
 from utils.stats_collector import auto_collect_active_task, auto_collect_stats_task
-from utils.command_menu import setup_command_menu
+from utils.command_menu import setup_bot_commands
 from Commands.trophies_game import router as trophies_router
 from Commands.inactive import router as inactive_router
 from Commands.clan_stats import router as clan_stats_router
@@ -91,6 +91,11 @@ async def main():
             await message.answer(
                 "🔄 Конфигурация бота успешно обновлена! \nНовые роли и настройки топиков вступили в силу.",
                 parse_mode="HTML")
+            # Пересобираем меню «/»: роли в admins.txt/БД могли поменяться.
+            try:
+                await setup_bot_commands(message.bot)
+            except Exception as menu_error:
+                logging.warning(f"Не удалось обновить меню команд после /reload_config: {menu_error}")
             await log_admin_action(
                 bot=message.bot,
                 admin_id=message.from_user.id,
@@ -214,7 +219,7 @@ async def main():
         logging.info("Webhook removed; pending updates preserved.")
 
     # Подсказки команд при вводе «/» в личке и группах.
-    await setup_command_menu(bot)
+    await setup_bot_commands(bot)
 
     # start_polling invokes @dp.startup automatically; don't initialize twice.
     logging.info("Starting bot polling.")

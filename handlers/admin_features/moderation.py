@@ -308,6 +308,17 @@ async def execute_role_confirm_cb(call: CallbackQuery, bot: Bot):
         from config import reload_config
         reload_config()
 
+        # 3.1 Обновляем меню «/» в ЛС пользователя под его новую роль.
+        #     Ошибка (например, chat not found) не должна ломать смену роли.
+        try:
+            from utils.command_menu import update_user_command_menu
+            await update_user_command_menu(bot, target_id, new_role)
+        except Exception as menu_error:
+            logger.warning(
+                f"Не удалось обновить меню команд для {target_id} "
+                f"(роль {new_role}): {menu_error}"
+            )
+
         new_label = config.ROLE_LABELS.get(new_role, new_role)
 
         # Меняем текст сообщения на финальный отчет
