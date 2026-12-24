@@ -1,10 +1,15 @@
 """Безопасные базовые админ-действия из веб-дашборда с записью в admin_actions.log."""
 import asyncio
+import html as html_lib
 import json
 import logging
 import sqlite3
 from datetime import datetime
+import aiohttp
 from aiohttp import web
+
+from utils.chat_history import save_chat_message_sync
+from utils.secrets import get_secret
 
 from .config import LOG_FILES, VIGARIK_DB
 
@@ -34,6 +39,59 @@ def _open_vigarik_rw() -> sqlite3.Connection:
     return conn
 
 
+async def _notify_proposal_author(user_id: int, proposal_id: int, status: str, reply_text: str = "") -> bool:
+    """Отправляет игроку уведомление/ответ в ЛС от лица бота и фиксирует в chat_history.db."""
+    token = get_secret("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token or ":" not in token or not user_id:
+        return False
+
+    safe_reply = html_lib.escape(reply_text.strip()) if reply_text else ""
+    if status == "answered":
+        if not safe_reply:
+            return False
+        html_msg = (
+            f"✉️ <b>Ответ от Администрации по вашему предложению №{proposal_id}:</b>\n\n"
+            f"{safe_reply}"
+        )
+        plain_msg = f"Ответ по предложению №{proposal_id}:\n{reply_text.strip()}"
+    elif status == "approved":
+        html_msg = f"✅ <b>Твоё предложение №{proposal_id} одобрено администрацией!</b>"
+        if safe_reply:
+            html_msg += f"\n\n{safe_reply}"
+        plain_msg = f"Предложение №{proposal_id} одобрено." + (f"\n{reply_text.strip()}" if reply_text else "")
+    elif status == "rejected":
+        html_msg = (
+            f"😔 <b>Твоё предложение №{proposal_id} было рассмотрено и отклонено.</b>\n"
+            "Ты можешь отправить новое предложение в любой момент."
+        )
+        if safe_reply:
+            html_msg += f"\n\nКомментарий: {safe_reply}"
+        plain_msg = f"Предложение №{proposal_id} отклонено." + (f"\nКомментарий: {reply_text.strip()}" if reply_text else "")
+    else:
+        return False
+
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": int(user_id), "text": html_msg, "parse_mode": "HTML"},
+            ) as resp:
+                res = await resp.json()
+        if res.get("ok"):
+            tg_mid = (res.get("result") or {}).get("message_id")
+            save_chat_message_sync(
+                user_id=int(user_id),
+                direction="admin_web",
+                text=plain_msg,
+                msg_type="text",
+                tg_message_id=tg_mid,
+            )
+            return True
+    except Exception as exc:
+        logger.warning("Не удалось уведомить игрока %s по предложке #%s: %s", user_id, proposal_id, exc)
+    return False
+
+
 async def handle_proposal_status(request: web.Request) -> web.Response:
     try:
         proposal_id = int(request.match_info["id"])
@@ -45,25 +103,33 @@ async def handle_proposal_status(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Некорректный JSON"}, status=400)
 
     status = str(body.get("status") or "").strip().lower()
+    reply_text = str(body.get("reply_text") or "").strip()
     if status not in ALLOWED_PROPOSAL_STATUSES:
         return web.json_response({"ok": False, "error": "Недопустимый статус"}, status=400)
+    if status == "answered" and not reply_text:
+        return web.json_response({"ok": False, "error": "Введите текст ответа"}, status=400)
 
     if not VIGARIK_DB.is_file():
         return web.json_response({"ok": False, "error": "vigarik.db не найдена"}, status=404)
 
     conn = _open_vigarik_rw()
     try:
-        cur = conn.execute("UPDATE proposals SET status = ? WHERE id = ?", (status, proposal_id))
+        row = conn.execute("SELECT from_id FROM proposals WHERE id = ?", (proposal_id,)).fetchone()
+        if not row:
+            return web.json_response({"ok": False, "error": "Предложка не найдена"}, status=404)
+        from_id = int(row["from_id"])
+        conn.execute("UPDATE proposals SET status = ? WHERE id = ?", (status, proposal_id))
         conn.commit()
-        updated = cur.rowcount > 0
     finally:
         conn.close()
 
-    if not updated:
-        return web.json_response({"ok": False, "error": "Предложка не найдена"}, status=404)
-
-    _append_admin_log(f"Изменил статус предложки #{proposal_id} → {status}")
-    return web.json_response({"ok": True, "id": proposal_id, "status": status})
+    notified = await _notify_proposal_author(from_id, proposal_id, status, reply_text)
+    _append_admin_log(
+        f"Предложка #{proposal_id} → {status}"
+        + (f" (ответ: {reply_text[:60]})" if reply_text else "")
+        + (" [ЛС доставлено]" if notified else " [ЛС не доставлено]")
+    )
+    return web.json_response({"ok": True, "id": proposal_id, "status": status, "notified": notified})
 
 
 async def handle_conflict_resolve(request: web.Request) -> web.Response:

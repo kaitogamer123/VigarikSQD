@@ -52,10 +52,14 @@
   const RESOLUTION_RU = {
     resolved_web: "Закрыто из панели",
     ignored_web: "Проигнорировано из панели",
+    ignore_admin: "Игнорировать (админ)",
     moved: "Перевод в клан",
     move: "Перевод в клан",
+    move_main: "Перевод основы",
     twink: "Привязан как твинк",
+    add_twink: "Привязан как твинк",
     admin: "Админ-доступ",
+    grant_admin: "Админ-доступ",
     keep: "Оставлен в прежнем клане",
     kick: "Исключён",
     ignored: "Проигнорировано",
@@ -773,6 +777,7 @@
               <div class="bar-meta">
                 <span class="muted mono small">${esc((p.sent_at || "").slice(0, 16))}</span>
                 <div class="mod-actions">
+                  <button class="btn-subtle small-ctrl btn-prop-reply" data-id="${p.id}">Ответить</button>
                   ${p.status !== "approved" ? `<button class="btn-subtle small-ctrl btn-prop-st" data-id="${p.id}" data-st="approved">Одобрить</button>` : ""}
                   ${p.status !== "rejected" ? `<button class="btn-danger small-ctrl btn-prop-st" data-id="${p.id}" data-st="rejected">Отклонить</button>` : ""}
                 </div>
@@ -781,11 +786,29 @@
           .join("")
       : `<div class="muted small">Предложений с таким статусом нет.</div>`;
 
+    $$(".btn-prop-reply").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const replyText = prompt(`Текст ответа игроку по предложению #${btn.dataset.id}:`);
+        if (!replyText || !replyText.trim()) return;
+        try {
+          const r = await apiPost(`/api/admin/proposals/${btn.dataset.id}/status`, {
+            status: "answered",
+            reply_text: replyText.trim(),
+          });
+          toast(r.notified ? `Ответ по #${btn.dataset.id} отправлен в ЛС` : `Статус обновлён (ЛС игроку недоступно)`);
+          loadModeration();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+
     $$(".btn-prop-st").forEach((btn) => {
       btn.addEventListener("click", async () => {
         try {
-          await apiPost(`/api/admin/proposals/${btn.dataset.id}/status`, { status: btn.dataset.st });
-          toast(`Предложка #${btn.dataset.id} → ${ruStatus(btn.dataset.st)}`);
+          const r = await apiPost(`/api/admin/proposals/${btn.dataset.id}/status`, { status: btn.dataset.st });
+          const note = r.notified ? " · игрок уведомлён в ЛС" : " · ЛС недоступно";
+          toast(`Предложка #${btn.dataset.id} → ${ruStatus(btn.dataset.st)}${note}`);
           loadModeration();
         } catch (err) {
           toast(err.message, true);
