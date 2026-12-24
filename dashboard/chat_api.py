@@ -109,7 +109,12 @@ def _build_media_url(row: dict) -> str:
         return f"/api/chats/tgfile/{quote(fid, safe='')}{q}"
     mp = (row.get("media_path") or "").strip().replace("\\", "/")
     if mp:
-        return f"/api/chats/media/{mp}"
+        try:
+            target = (CHAT_MEDIA_DIR.resolve() / mp).resolve()
+            if target.is_relative_to(CHAT_MEDIA_DIR.resolve()) and target.is_file():
+                return f"/api/chats/media/{mp}"
+        except Exception:
+            pass
     return ""
 
 
@@ -348,7 +353,7 @@ async def api_chats_gallery(request: web.Request) -> web.Response:
 
 
 async def api_chat_tgfile_proxy(request: web.Request) -> web.StreamResponse:
-    """Облачный прокси: стримит файл напрямую из серверов Telegram по file_id (0 МБ на диске VPS)."""
+    """Облачный прокси: отдаёт файл из серверов Telegram с Content-Length и Range (для GIF/video)."""
     file_id = (request.match_info.get("file_id") or "").strip()
     if not file_id or len(file_id) > 200 or "/" in file_id or ".." in file_id:
         return web.Response(status=400, text="Invalid file_id")
@@ -380,24 +385,37 @@ async def api_chat_tgfile_proxy(request: web.Request) -> web.StreamResponse:
                 _tg_file_path_cache.pop(file_id, None)
                 return web.Response(status=404, text="Telegram file expired")
 
+            raw = await tg_resp.read()
             mime = (
                 request.query.get("mime")
                 or mimetypes.guess_type(file_path)[0]
                 or tg_resp.headers.get("Content-Type")
                 or "application/octet-stream"
             )
-            out = web.StreamResponse(
-                status=200,
-                headers={
-                    "Content-Type": mime,
-                    "Cache-Control": "private, max-age=86400",
-                },
-            )
-            await out.prepare(request)
-            async for chunk in tg_resp.content.iter_chunked(65536):
-                await out.write(chunk)
-            await out.write_eof()
-            return out
+
+    total = len(raw)
+    headers = {
+        "Content-Type": mime,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=86400",
+    }
+
+    range_hdr = request.headers.get("Range")
+    if range_hdr and range_hdr.startswith("bytes=") and total > 0:
+        try:
+            spec = range_hdr.removeprefix("bytes=").split(",")[0].strip()
+            s_raw, e_raw = spec.split("-", 1)
+            start = int(s_raw) if s_raw else 0
+            end = int(e_raw) if e_raw else total - 1
+            start = max(0, min(start, total - 1))
+            end = max(start, min(end, total - 1))
+            chunk = raw[start:end + 1]
+            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+            return web.Response(status=206, body=chunk, headers=headers)
+        except Exception:
+            pass
+
+    return web.Response(status=200, body=raw, headers=headers)
 
 
 async def api_chat_media_file(request: web.Request) -> web.StreamResponse:

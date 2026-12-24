@@ -1031,7 +1031,7 @@ button, input, select, textarea {
 .msg-bubble.out { align-self: flex-end; background: var(--surface-high); border-bottom-right-radius: 5px; }
 .msg-bubble.admin_web { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); border-bottom-right-radius: 5px; }
 .msg-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--ink-muted); }
-.msg-img, .msg-gif { max-width: 300px; max-height: 280px; border-radius: 10px; cursor: zoom-in; object-fit: cover; border: 1px solid var(--hairline); display: block; background: var(--chassis-deep); }
+.msg-img, .msg-gif { width: auto; max-width: 320px; max-height: 320px; border-radius: 12px; cursor: zoom-in; object-fit: contain; border: 1px solid var(--hairline); display: block; background: var(--chassis-deep); }
 .msg-react-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 2px; }
 .react-badge {
   display: inline-flex;

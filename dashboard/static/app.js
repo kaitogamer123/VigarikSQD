@@ -1052,7 +1052,7 @@
                   <span class="mono">${esc((m.created_at || "").slice(5, 16))}</span>
                 </div>
                 ${mediaHtml}
-                ${m.text ? `<div style="white-space:pre-wrap">${esc(m.text)}</div>` : ""}
+                ${m.text ? `<div style="white-space:pre-wrap">${esc(m.text)}</div>` : (!mediaHtml && m.msg_type && m.msg_type !== "text" ? `<div class="muted small">[${esc(m.msg_type === "photo" ? "Фото (до перехода на облако)" : m.msg_type)}]</div>` : "")}
                 ${reactBar}
               </div>`;
           })
