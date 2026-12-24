@@ -998,6 +998,7 @@
     const profBtn = $("#btnOpenPeerProfile");
     profBtn.hidden = !!p.is_group;
     profBtn.onclick = () => openMemberDrawer(p.user_id);
+    $("#btnImportChatJson").hidden = false;
 
     const topicSel = $("#chatTopicSelect");
     const topics = p.topics || [];
@@ -1353,6 +1354,30 @@
       const badge = $("#chatAttachName");
       if (f) { badge.textContent = `🖼 ${f.name.slice(0, 18)}`; badge.hidden = false; }
       else { badge.hidden = true; }
+    });
+    $("#chatImportInput").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f || !state.activeChatUid) return;
+      const fd = new FormData();
+      fd.append("file", f);
+      toast("Импортирую историю из JSON...");
+      try {
+        const resp = await fetch(`/api/chats/${state.activeChatUid}/import`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "X-Requested-With": "fetch" },
+          body: fd,
+        });
+        const js = await resp.json().catch(() => ({}));
+        if (!resp.ok || js.ok === false) throw new Error(js.error || `HTTP ${resp.status}`);
+        toast(`Импортировано: ${js.imported} сообщ. (пропущено дублей: ${js.skipped})`);
+        await loadChatMessages(state.activeChatUid, true);
+        loadChatDialogs();
+      } catch (err) {
+        toast(`Ошибка импорта: ${err.message}`, true);
+      } finally {
+        e.target.value = "";
+      }
     });
     $("#chatSendForm").addEventListener("submit", async (e) => {
       e.preventDefault();

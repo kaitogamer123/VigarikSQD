@@ -430,6 +430,10 @@
                 </div>
                 <div style="display:flex;align-items:center;gap:8px">
                   <select id="chatTopicSelect" class="select-well small-ctrl" hidden title="Куда отправить в группе"></select>
+                  <label id="btnImportChatJson" class="btn-subtle small-ctrl" hidden title="Загрузить result.json из экспорта Telegram Desktop">
+                    📥 Импорт JSON
+                    <input type="file" id="chatImportInput" accept=".json,application/json" hidden />
+                  </label>
                   <button type="button" id="btnOpenPeerProfile" class="btn-subtle small-ctrl" hidden>Профиль</button>
                 </div>
               </div>

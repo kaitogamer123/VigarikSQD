@@ -12,6 +12,7 @@ from aiohttp import FormData, web
 import config as bot_config
 from utils.chat_history import (
     get_media_storage_stats,
+    import_telegram_export_sync,
     init_chat_history_db,
     save_chat_message_sync,
     update_message_reaction_sync,
@@ -593,3 +594,39 @@ async def api_chat_react(request: web.Request) -> web.Response:
         f"Реакция от бота в чате {chat_id} на msg #{tg_message_id}: {emoji or 'снята'}"
     )
     return web.json_response({"ok": True, "emoji": emoji})
+
+
+async def api_chat_import_json(request: web.Request) -> web.Response:
+    """Импорт истории чата из Telegram Desktop result.json в выбранный чат."""
+    try:
+        chat_id = int(request.match_info["id"])
+    except ValueError:
+        return web.json_response({"ok": False, "error": "Некорректный ID чата"}, status=400)
+
+    raw_bytes = b""
+    ct = request.content_type or ""
+    if ct.startswith("multipart/"):
+        reader = await request.multipart()
+        async for part in reader:
+            if part.name == "file":
+                raw_bytes = await part.read(decode=False)
+                break
+    else:
+        raw_bytes = await request.read()
+
+    if not raw_bytes:
+        return web.json_response({"ok": False, "error": "Файл пуст"}, status=400)
+
+    try:
+        export_data = json.loads(raw_bytes.decode("utf-8"))
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": f"Некорректный JSON: {exc}"}, status=400)
+
+    token = get_secret("TELEGRAM_BOT_TOKEN", "").strip()
+    bot_uid = int(token.split(":")[0]) if (token and ":" in token and token.split(":")[0].isdigit()) else 0
+
+    res = import_telegram_export_sync(chat_id, export_data, bot_user_id=bot_uid, max_messages=500)
+    _append_admin_log(
+        f"Импортировал историю JSON в чат {chat_id}: добавлено {res['imported']}, пропущено дублей {res['skipped']}"
+    )
+    return web.json_response({"ok": True, **res})

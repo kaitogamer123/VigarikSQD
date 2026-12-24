@@ -152,6 +152,119 @@ def save_chat_message_sync(
         conn.close()
 
 
+def _flatten_tg_text(raw) -> str:
+    """Склеивает поле text из Telegram Desktop JSON (строка или список сегментов)."""
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, list):
+        parts = []
+        for item in raw:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("text"):
+                parts.append(str(item["text"]))
+        return "".join(parts)
+    return ""
+
+
+def import_telegram_export_sync(
+    peer_id: int,
+    export_data: dict,
+    bot_user_id: int = 0,
+    max_messages: int = 500,
+) -> dict:
+    """Импортирует последние сообщения из result.json (экспорт Telegram Desktop) в chat_history.db."""
+    init_chat_history_db()
+    raw_msgs = export_data.get("messages")
+    if not isinstance(raw_msgs, list):
+        return {"imported": 0, "skipped": 0}
+
+    # Берём только реальные сообщения (не service), последние max_messages штук
+    valid = [m for m in raw_msgs if isinstance(m, dict) and m.get("type") == "message"]
+    if len(valid) > max_messages:
+        valid = valid[-max_messages:]
+
+    conn = _connect()
+    imported = 0
+    skipped = 0
+    try:
+        existing_mids = {
+            int(r[0]) for r in conn.execute(
+                "SELECT tg_message_id FROM chat_messages WHERE user_id = ? AND tg_message_id IS NOT NULL",
+                (int(peer_id),),
+            ).fetchall()
+        }
+        for m in valid:
+            tg_mid = m.get("id")
+            try:
+                tg_mid_int = int(tg_mid) if tg_mid is not None else None
+            except (TypeError, ValueError):
+                tg_mid_int = None
+
+            if tg_mid_int is not None and tg_mid_int in existing_mids:
+                skipped += 1
+                continue
+
+            from_id_str = str(m.get("from_id") or "")
+            is_bot = bool(bot_user_id and from_id_str == f"user{bot_user_id}")
+            direction = "out" if is_bot else "in"
+            first_name = str(m.get("from") or "")
+            text = _flatten_tg_text(m.get("text")).strip()
+
+            msg_type = "text"
+            media_label = ""
+            if m.get("photo"):
+                msg_type = "photo"
+                media_label = "[Фото]"
+            elif m.get("media_type") == "animation":
+                msg_type = "animation"
+                media_label = "[GIF]"
+            elif m.get("media_type") == "sticker":
+                msg_type = "sticker"
+                media_label = f"[Стикер {m.get('sticker_emoji') or ''}]".strip()
+            elif m.get("media_type") in ("video_file", "video_message"):
+                msg_type = "video"
+                media_label = "[Видео]"
+            elif m.get("media_type") == "voice_message":
+                msg_type = "voice"
+                media_label = "[Голосовое]"
+            elif m.get("file"):
+                msg_type = "document"
+                media_label = "[Файл]"
+
+            if media_label and not text:
+                text = media_label
+            elif media_label and text:
+                text = f"{media_label} {text}"
+
+            if not text:
+                skipped += 1
+                continue
+
+            raw_date = str(m.get("date") or "").replace("T", " ")[:19]
+            if len(raw_date) < 19:
+                raw_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+            conn.execute(
+                """
+                INSERT INTO chat_messages
+                    (user_id, username, first_name, direction, msg_type, text,
+                     media_path, media_file_id, media_mime, tg_message_id, reactions, created_at)
+                VALUES (?, '', ?, ?, ?, ?, '', '', '', ?, '[]', ?)
+                """,
+                (int(peer_id), first_name, direction, msg_type, text, tg_mid_int, raw_date),
+            )
+            if tg_mid_int is not None:
+                existing_mids.add(tg_mid_int)
+            imported += 1
+
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"imported": imported, "skipped": skipped}
+
+
 def update_message_reaction_sync(chat_id: int, tg_message_id: int, emoji: str) -> None:
     init_chat_history_db()
     reactions_json = json.dumps([emoji] if emoji else [], ensure_ascii=False)
