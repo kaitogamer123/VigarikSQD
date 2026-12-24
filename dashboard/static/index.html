@@ -426,18 +426,21 @@
               <div class="chat-peer-head" id="chatPeerHead">
                 <div>
                   <strong id="chatPeerName">Выбери диалог слева</strong>
-                  <div id="chatPeerSub" class="muted mono small">Можно открыть историю или написать любому игроку от лица бота</div>
+                  <div id="chatPeerSub" class="muted mono small">Можно открыть историю или написать в групповой чат / игроку от лица бота</div>
                 </div>
-                <button type="button" id="btnOpenPeerProfile" class="btn-subtle small-ctrl" hidden>Профиль</button>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <select id="chatTopicSelect" class="select-well small-ctrl" hidden title="Куда отправить в группе"></select>
+                  <button type="button" id="btnOpenPeerProfile" class="btn-subtle small-ctrl" hidden>Профиль</button>
+                </div>
               </div>
 
               <div id="chatMessagesBox" class="chat-messages">
-                <div class="muted small" style="margin:auto">Выбери игрока слева, чтобы прочитать переписку или написать от лица бота.</div>
+                <div class="muted small" style="margin:auto">Выбери групповой чат или игрока слева, чтобы прочитать переписку или написать от лица бота.</div>
               </div>
 
               <form id="chatSendForm" class="chat-composer" hidden>
-                <label class="icon-btn chat-attach" title="Прикрепить картинку">
-                  <input type="file" id="chatPhotoInput" accept="image/*" hidden />
+                <label class="icon-btn chat-attach" title="Прикрепить картинку или GIF">
+                  <input type="file" id="chatPhotoInput" accept="image/*,video/mp4,.gif,.webm" hidden />
                   🖼
                 </label>
                 <input id="chatTextInput" class="input-well grow" placeholder="Написать игроку от лица бота..." autocomplete="off" />
@@ -513,10 +516,11 @@
     </div>
   </div>
 
-  <!-- ЛАЙТБОКС ПРОСМОТРА КАРТИНОК -->
+  <!-- ЛАЙТБОКС ПРОСМОТРА КАРТИНОК И GIF -->
   <div id="lightbox" class="lightbox" hidden>
     <button id="lightboxClose" class="icon-btn lightbox-close" aria-label="Закрыть">✕</button>
-    <img id="lightboxImg" src="" alt="Вложение" />
+    <img id="lightboxImg" src="" alt="Вложение" hidden />
+    <video id="lightboxVideo" src="" autoplay loop muted playsinline controls hidden></video>
     <div id="lightboxCaption" class="lightbox-caption"></div>
   </div>
 

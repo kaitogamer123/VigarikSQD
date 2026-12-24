@@ -1031,7 +1031,9 @@ button, input, select, textarea {
 .msg-bubble.out { align-self: flex-end; background: var(--surface-high); border-bottom-right-radius: 5px; }
 .msg-bubble.admin_web { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); border-bottom-right-radius: 5px; }
 .msg-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--ink-muted); }
-.msg-img { max-width: 300px; max-height: 280px; border-radius: 10px; cursor: zoom-in; object-fit: cover; border: 1px solid var(--hairline); }
+.msg-img, .msg-gif { max-width: 300px; max-height: 280px; border-radius: 10px; cursor: zoom-in; object-fit: cover; border: 1px solid var(--hairline); display: block; background: var(--chassis-deep); }
+.gallery-card img, .gallery-card video { width: 100%; height: 155px; object-fit: cover; display: block; background: var(--chassis-deep); }
+.lightbox img, .lightbox video { max-width: 92vw; max-height: 82vh; border-radius: 14px; border: 1px solid var(--hairline-strong); }
 
 .chat-composer {
   padding: 11px 14px;

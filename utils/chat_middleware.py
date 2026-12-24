@@ -12,13 +12,26 @@ from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
-from aiogram.methods import SendMessage, SendPhoto, TelegramMethod
+from aiogram.methods import SendAnimation, SendMessage, SendPhoto, TelegramMethod
 from aiogram.types import Message, CallbackQuery, TelegramObject
 
+import config
 from utils.admin_logger import log_user_chat
 from utils.chat_history import record_incoming_message, save_chat_message
 
 logger = logging.getLogger(__name__)
+
+
+def _tracked_group_ids() -> set[int]:
+    ids: set[int] = set()
+    for info in (getattr(config, "CLAN_CHATS", None) or {}).values():
+        cid = info.get("chat_id")
+        if cid:
+            ids.add(int(cid))
+    admin_cid = getattr(config, "ADMIN_CHAT_ID", None)
+    if admin_cid:
+        ids.add(int(admin_cid))
+    return ids
 
 
 def _describe_non_text(message: Message) -> str:
@@ -77,14 +90,21 @@ class ChatLoggingMiddleware(BaseMiddleware):
         return await handler(event, data)
 
     async def _safe_log(self, event: TelegramObject) -> None:
-        # ─── ОБЫЧНЫЕ СООБЩЕНИЯ В ЛС ─────────────────────────────
+        # ─── ОБЫЧНЫЕ СООБЩЕНИЯ В ЛС И ОТСЛЕЖИВАЕМЫХ ГРУППАХ ──────
         if isinstance(event, Message):
             user = event.from_user
-            # Защита от служебных сообщений без автора (каналы, миграции и т.п.)
             if user is None:
                 return
-            # Логируем только личные сообщения игроков боту
-            if event.chat.type != "private":
+            tracked_groups = _tracked_group_ids()
+            is_private = event.chat.type == "private"
+            is_tracked_group = event.chat.id in tracked_groups
+            if not is_private and not is_tracked_group:
+                return
+
+            # Сохраняем входящее сообщение и медиа (фото/гиф/стикеры) в chat_history.db + chat_media/
+            asyncio.create_task(self._safe_record_incoming(event, tracked_groups))
+
+            if not is_private:
                 return
 
             # Текст, подпись к медиа или описание вложения — логируем ВСЁ
@@ -94,9 +114,6 @@ class ChatLoggingMiddleware(BaseMiddleware):
                 message_text = _describe_non_text(event)
             else:
                 message_text = _describe_non_text(event)
-
-            # Сохраняем входящее сообщение и медиа (фото/стикеры/файлы) в chat_history.db + chat_media/
-            asyncio.create_task(self._safe_record_incoming(event))
 
             await log_user_chat(
                 bot=event.bot,
@@ -130,11 +147,11 @@ class ChatLoggingMiddleware(BaseMiddleware):
             )
             return
 
-    async def _safe_record_incoming(self, event: Message) -> None:
+    async def _safe_record_incoming(self, event: Message, tracked_groups: set[int]) -> None:
         try:
-            await record_incoming_message(event)
+            await record_incoming_message(event, tracked_group_ids=tracked_groups)
         except Exception as exc:
-            logger.warning("[ChatLoggingMiddleware] Ошибка сохранения входящего ЛС: %s", exc)
+            logger.warning("[ChatLoggingMiddleware] Ошибка сохранения входящего сообщения: %s", exc)
 
     async def _safe_record_callback(self, user, cb_data: str) -> None:
         try:
@@ -162,13 +179,16 @@ class BotOutgoingSessionMiddleware(BaseRequestMiddleware):
     ) -> Any:
         result = await make_request(bot, method)
         try:
-            if isinstance(method, (SendMessage, SendPhoto)):
+            if isinstance(method, (SendMessage, SendPhoto, SendAnimation)):
                 raw_chat_id = method.chat_id
                 chat_id = int(raw_chat_id) if isinstance(raw_chat_id, (int, str)) and str(raw_chat_id).lstrip("-").isdigit() else 0
-                if chat_id > 0:
+                if chat_id > 0 or chat_id in _tracked_group_ids():
                     if isinstance(method, SendMessage):
                         text = str(method.text or "")
                         msg_type = "text"
+                    elif isinstance(method, SendAnimation):
+                        text = str(method.caption or "[GIF от бота]")
+                        msg_type = "animation"
                     else:
                         text = str(method.caption or "[Фото от бота]")
                         msg_type = "photo"

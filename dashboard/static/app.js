@@ -833,8 +833,40 @@
     }
   }
 
-  function openLightbox(url, caption) {
-    $("#lightboxImg").src = url;
+  function isGifOrVideo(url, mime, msgType) {
+    const m = String(mime || "").toLowerCase();
+    const u = String(url || "").toLowerCase();
+    const t = String(msgType || "").toLowerCase();
+    return (
+      t === "animation" ||
+      t === "video" ||
+      t === "video_note" ||
+      m.startsWith("video/") ||
+      /\.(mp4|webm)$/i.test(u)
+    );
+  }
+
+  function isImageMedia(url, mime) {
+    const m = String(mime || "").toLowerCase();
+    const u = String(url || "").toLowerCase();
+    return m.startsWith("image/") || /\.(jpg|jpeg|png|webp|gif)$/i.test(u);
+  }
+
+  function openLightbox(url, caption, asVideo = false) {
+    const img = $("#lightboxImg");
+    const vid = $("#lightboxVideo");
+    if (asVideo) {
+      img.hidden = true;
+      img.src = "";
+      vid.src = url;
+      vid.hidden = false;
+    } else {
+      vid.hidden = true;
+      vid.pause();
+      vid.src = "";
+      img.src = url;
+      img.hidden = false;
+    }
     $("#lightboxCaption").textContent = caption || "";
     $("#lightbox").hidden = false;
   }
@@ -842,6 +874,9 @@
   function closeLightbox() {
     $("#lightbox").hidden = true;
     $("#lightboxImg").src = "";
+    const vid = $("#lightboxVideo");
+    vid.pause();
+    vid.src = "";
   }
 
   async function loadChatsTab() {
@@ -877,19 +912,41 @@
       $("#chatStorageBadge").textContent = `Медиа: ${data.storage.used_mb} / ${data.storage.limit_mb} МБ (${data.storage.file_count} шт · TTL ${data.storage.ttl_days}д)`;
     }
 
+    const groups = data.groups || [];
     const dialogs = data.dialogs || [];
     const contacts = data.contacts || [];
     const parts = [];
 
+    if (groups.length) {
+      parts.push(`<div class="chat-list-sep">Групповые чаты (${groups.length})</div>`);
+      groups.forEach((g) => {
+        const active = state.activeChatUid === g.user_id ? "active" : "";
+        parts.push(`
+          <button type="button" class="chat-peer-row ${active}" data-uid="${g.user_id}">
+            <div class="bar-meta">
+              <strong>${esc(g.nick)}</strong>
+              <span class="muted mono small">${esc((g.last_time || "").slice(11, 16))}</span>
+            </div>
+            <div class="muted small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+              ${g.last_direction === "admin_web" ? "Вы: " : g.last_direction === "out" ? "Бот: " : ""}${esc(g.last_text || "Написать от лица бота")}
+            </div>
+            <div class="bar-meta small muted mono">
+              <span>Группа</span>
+              <span>${g.msg_count} сообщ.${g.media_count ? ` · 🖼 ${g.media_count}` : ""}</span>
+            </div>
+          </button>`);
+      });
+    }
+
     if (dialogs.length) {
-      parts.push(`<div class="chat-list-sep">Активные переписки (${dialogs.length})</div>`);
+      parts.push(`<div class="chat-list-sep">Личные диалоги по дате (${dialogs.length})</div>`);
       dialogs.forEach((d) => {
         const active = state.activeChatUid === d.user_id ? "active" : "";
         parts.push(`
           <button type="button" class="chat-peer-row ${active}" data-uid="${d.user_id}">
             <div class="bar-meta">
               <strong>${esc(d.nick)}</strong>
-              <span class="muted mono small">${esc((d.last_time || "").slice(11, 16))}</span>
+              <span class="muted mono small">${esc((d.last_time || "").slice(5, 16))}</span>
             </div>
             <div class="muted small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
               ${d.last_direction === "admin_web" ? "Вы: " : d.last_direction === "out" ? "Бот: " : ""}${esc(d.last_text || "—")}
@@ -901,7 +958,7 @@
           </button>`);
       });
     } else {
-      parts.push(`<div class="muted small" style="padding:10px">История переписок пока пуста — появятся новые ЛС боту, или выбери любого игрока ниже, чтобы написать от лица бота.</div>`);
+      parts.push(`<div class="muted small" style="padding:10px">Личных переписок пока нет — появятся новые ЛС боту, или выбери игрока ниже.</div>`);
     }
 
     if (contacts.length) {
@@ -939,8 +996,21 @@
     $("#chatPeerName").textContent = p.nick;
     $("#chatPeerSub").textContent = `${p.username ? "@" + p.username + " · " : ""}ID ${p.user_id} · ${p.clan_label}${p.player_tag ? " · " + p.player_tag : ""}`;
     const profBtn = $("#btnOpenPeerProfile");
-    profBtn.hidden = false;
+    profBtn.hidden = !!p.is_group;
     profBtn.onclick = () => openMemberDrawer(p.user_id);
+
+    const topicSel = $("#chatTopicSelect");
+    const topics = p.topics || [];
+    if (p.is_group && topics.length > 1) {
+      const prev = topicSel.value;
+      topicSel.innerHTML = topics.map((t) => `<option value="${t.id}">${esc(t.label)}</option>`).join("");
+      if (topicSel.querySelector(`option[value="${CSS.escape(prev)}"]`)) topicSel.value = prev;
+      topicSel.hidden = false;
+    } else {
+      topicSel.innerHTML = "";
+      topicSel.hidden = true;
+    }
+
     $("#chatSendForm").hidden = false;
 
     const msgs = data.messages || [];
@@ -948,13 +1018,20 @@
     box.innerHTML = msgs.length
       ? msgs
           .map((m) => {
-            const roleTag = m.direction === "admin_web" ? "Вы (от бота)" : m.direction === "out" ? "Бот" : p.nick;
-            const isImg = m.media_url && ((m.media_mime || "").startsWith("image/") || /\.(jpg|jpeg|png|webp|gif)$/i.test(m.media_url));
-            const mediaHtml = m.media_url
-              ? isImg
-                ? `<img class="msg-img" src="${esc(m.media_url)}" alt="Фото" data-cap="${esc(roleTag + " · " + (m.created_at || "") + (m.text ? " — " + m.text : ""))}" />`
-                : `<a class="pill" href="${esc(m.media_url)}" target="_blank" rel="noopener">📎 Скачать вложение (${esc(m.msg_type)})</a>`
-              : "";
+            const senderName = m.first_name || (m.username ? "@" + m.username : p.nick);
+            const roleTag = m.direction === "admin_web" ? "Вы (от бота)" : m.direction === "out" ? "Бот" : senderName;
+            const cap = `${roleTag} · ${m.created_at || ""}${m.text ? " — " + m.text : ""}`;
+            let mediaHtml = "";
+            if (m.media_url) {
+              if (isGifOrVideo(m.media_url, m.media_mime, m.msg_type)) {
+                const isLoopGif = m.msg_type === "animation" || m.msg_type === "sticker";
+                mediaHtml = `<video class="msg-gif" src="${esc(m.media_url)}" autoplay loop muted playsinline ${isLoopGif ? "" : "controls"} data-video="1" data-cap="${esc(cap)}"></video>`;
+              } else if (isImageMedia(m.media_url, m.media_mime)) {
+                mediaHtml = `<img class="msg-img" src="${esc(m.media_url)}" alt="Фото" data-video="0" data-cap="${esc(cap)}" />`;
+              } else {
+                mediaHtml = `<a class="pill" href="${esc(m.media_url)}" target="_blank" rel="noopener">📎 Скачать вложение (${esc(m.msg_type)})</a>`;
+              }
+            }
             return `
               <div class="msg-bubble ${esc(m.direction)}">
                 <div class="msg-meta">
@@ -966,10 +1043,10 @@
               </div>`;
           })
           .join("")
-      : `<div class="muted small" style="margin:auto">Переписка с этим игроком пока пуста. Напиши сообщение ниже — бот отправит его в ЛС!</div>`;
+      : `<div class="muted small" style="margin:auto">История сообщений пока пуста. Напиши ниже — бот отправит сообщение сразу в чат!</div>`;
 
-    $$("#chatMessagesBox .msg-img").forEach((img) => {
-      img.addEventListener("click", () => openLightbox(img.src, img.dataset.cap));
+    $$("#chatMessagesBox .msg-img, #chatMessagesBox .msg-gif").forEach((el) => {
+      el.addEventListener("click", () => openLightbox(el.getAttribute("src"), el.dataset.cap, el.dataset.video === "1"));
     });
 
     if (scrollToBottom) box.scrollTop = box.scrollHeight;
@@ -981,20 +1058,27 @@
     $("#galleryCount").textContent = `${items.length} файлов`;
     $("#chatGalleryGrid").innerHTML = items.length
       ? items
-          .map((it) => `
-            <div class="gallery-card" data-url="${esc(it.media_url)}" data-cap="${esc(it.nick + " · " + (it.created_at || "") + (it.text ? " — " + it.text : ""))}">
-              <img src="${esc(it.media_url)}" loading="lazy" alt="Медиа" />
-              <div class="gallery-meta">
-                <strong class="small">${esc(it.nick)}</strong>
-                <span class="muted mono small">${esc((it.created_at || "").slice(5, 16))}</span>
-                ${it.text ? `<span class="muted small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.text)}</span>` : ""}
-              </div>
-            </div>`)
+          .map((it) => {
+            const vid = isGifOrVideo(it.media_url, it.media_mime, it.msg_type);
+            const cap = `${it.nick} · ${it.created_at || ""}${it.text ? " — " + it.text : ""}`;
+            const thumb = vid
+              ? `<video src="${esc(it.media_url)}" autoplay loop muted playsinline></video>`
+              : `<img src="${esc(it.media_url)}" loading="lazy" alt="Медиа" />`;
+            return `
+              <div class="gallery-card" data-url="${esc(it.media_url)}" data-video="${vid ? "1" : "0"}" data-cap="${esc(cap)}">
+                ${thumb}
+                <div class="gallery-meta">
+                  <strong class="small">${esc(it.nick)}</strong>
+                  <span class="muted mono small">${esc((it.created_at || "").slice(5, 16))}</span>
+                  ${it.text ? `<span class="muted small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.text)}</span>` : ""}
+                </div>
+              </div>`;
+          })
           .join("")
-      : `<div class="muted small">Сохранённых картинок пока нет — как только игроки пришлют боту фото или ты отправишь картинку из панели, они сразу появятся здесь.</div>`;
+      : `<div class="muted small">Сохранённых картинок и гифок пока нет.</div>`;
 
     $$("#chatGalleryGrid .gallery-card").forEach((card) => {
-      card.addEventListener("click", () => openLightbox(card.dataset.url, card.dataset.cap));
+      card.addEventListener("click", () => openLightbox(card.dataset.url, card.dataset.cap, card.dataset.video === "1"));
     });
   }
 
@@ -1242,11 +1326,14 @@
       const btn = $("#chatSendBtn");
       btn.disabled = true;
       btn.textContent = "⏳";
+      const topicSel = $("#chatTopicSelect");
+      const threadId = !topicSel.hidden && topicSel.value ? Number(topicSel.value) : 0;
       try {
         let resp;
         if (file) {
           const fd = new FormData();
           fd.append("text", text);
+          if (threadId > 0) fd.append("thread_id", String(threadId));
           fd.append("photo", file);
           resp = await fetch(`/api/chats/${state.activeChatUid}/send`, {
             method: "POST",
@@ -1259,7 +1346,7 @@
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
-            body: JSON.stringify({ text }),
+            body: JSON.stringify({ text, thread_id: threadId }),
           });
         }
         const js = await resp.json().catch(() => ({}));

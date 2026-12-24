@@ -316,12 +316,18 @@ async def _download_telegram_media(bot: Bot, user_id: int, file_id: str, ext: st
     return dest.relative_to(CHAT_MEDIA_DIR).as_posix(), mime
 
 
-async def record_incoming_message(message: Message) -> None:
-    """Сохраняет входящее ЛС игрока и (если в рамках квот) скачивает/сжимает медиа."""
+async def record_incoming_message(message: Message, tracked_group_ids: set[int] | None = None) -> None:
+    """Сохраняет входящее ЛС игрока (или сообщение из отслеживаемого группового чата)
+    и при соблюдении квот скачивает/сжимает медиа."""
     user = message.from_user
-    if not user or message.chat.type != "private":
+    if not user:
+        return
+    is_private = message.chat.type == "private"
+    is_tracked_group = bool(tracked_group_ids and message.chat.id in tracked_group_ids)
+    if not is_private and not is_tracked_group:
         return
 
+    peer_id = user.id if is_private else message.chat.id
     msg_type, file_id, mime, file_size, ext, is_image = _extract_media_info(message)
     text = message.text or message.caption or ""
     media_rel_path = ""
@@ -337,7 +343,7 @@ async def record_incoming_message(message: Message) -> None:
             logger.info("Антифлуд chat_media: пропущено медиа от ID %s (>%d/ч)", user.id, PER_USER_MEDIA_PER_HOUR)
 
     await save_chat_message(
-        user_id=user.id,
+        user_id=peer_id,
         direction="in",
         text=text,
         msg_type=msg_type,
