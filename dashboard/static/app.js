@@ -246,7 +246,7 @@
       { label: "Участников", val: fmtNum(k.members_total), sub: `${k.members_registered} рег · ${k.twinks_total} твинков` },
       { label: "Кубки сети", val: fmtNum(k.total_trophies), sub: k.top_player ? `ТОП-1: ${k.top_player.nick} (${fmtNum(k.top_player.trophies)})` : "—" },
       { label: "Боёв (7д)", val: fmtNum(k.battles_7d), sub: `${fmtNum(k.battles_24h)} за 24ч · WR ${k.winrate_7d}%` },
-      { label: "Дельта кубков (7д)", val: (k.trophy_delta_7d >= 0 ? "+" : "") + fmtNum(k.trophy_delta_7d), sub: "по истории боёв" },
+      { label: "Прирост кубков (7д)", val: (k.trophy_delta_7d >= 0 ? "+" : "") + fmtNum(k.trophy_delta_7d), sub: "по истории боёв" },
       { label: "Составы и скримы", val: `${k.leagues_total} / ${k.scrims_active}`, sub: `${k.leagues_verified} вериф · ${k.lft_active} LFT` },
       { label: "Модерация и турниры", val: `${pendingMod} / ${k.tournaments_active}`, sub: `${k.proposals_pending} предл · ${k.conflicts_pending} конфл` },
     ];
@@ -536,7 +536,7 @@
         <div class="bar-track" style="height:10px;margin:8px 0"><div class="bar-fill" style="width:${pp.progress}%"></div></div>
         <div class="bar-meta small">
           <span>${pp.left > 0 ? `Осталось набить: <strong class="mono warn">${fmtNum(pp.left)} 🏆</strong>` : `<strong class="pos">✓ Минималка выполнена!</strong>`}</span>
-          <span class="mono">Прогресс: ${pp.progress}%${pp.delta !== null ? ` · Δ за сезон: ${fmtDelta(pp.delta)}` : ""}</span>
+          <span class="mono">Прогресс: ${pp.progress}%${pp.delta !== null ? ` · за сезон: ${fmtDelta(pp.delta)}` : ""}</span>
         </div>
         <div class="muted small" style="margin-top:6px">Макс. лига сезона: <strong>${esc(pp.ranked_max || m.ranked_season_max_rank || "—")}</strong></div>`;
     } else if (d.push_goal) {
@@ -560,7 +560,7 @@
 
     const battlesHtml = (d.recent_battles || []).length
       ? `<div class="table-wrap"><table class="data-table compact">
-          <thead><tr><th>Время (UTC)</th><th>Режим / Карта</th><th>Бравлер</th><th>Исход</th><th class="num">Δ</th></tr></thead>
+          <thead><tr><th>Время (UTC)</th><th>Режим / Карта</th><th>Бравлер</th><th>Исход</th><th class="num">Итог</th></tr></thead>
           <tbody>${d.recent_battles
             .map((b) => `
               <tr>
@@ -640,7 +640,7 @@
           ${bsBrawlersHtml}
         </div>
         <div class="panel">
-          <div class="panel-head"><h2>📈 Дельта кубков за 14 дней</h2></div>
+          <div class="panel-head"><h2>📈 Прирост кубков за 14 дней</h2></div>
           <div class="chart-well"><canvas id="chartFullPlayerTrend" height="170"></canvas></div>
         </div>
       </div>
@@ -895,7 +895,7 @@
             <div class="table-wrap">
               <table class="data-table compact">
                 <thead>
-                  <tr><th>Игрок</th><th>Цель</th><th class="num">Кубки</th><th class="num">Δ за сезон</th><th class="num">Порог</th><th>Прогресс</th><th>Макс. лига</th></tr>
+                  <tr><th>Игрок</th><th>Цель</th><th class="num">Кубки</th><th class="num">За сезон</th><th class="num">Порог</th><th>Прогресс</th><th>Макс. лига</th></tr>
                 </thead>
                 <tbody>${rowsHtml || '<tr><td colspan="7" class="muted">Нет игроков</td></tr>'}</tbody>
               </table>

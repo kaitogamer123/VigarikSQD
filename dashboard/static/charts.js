@@ -135,7 +135,7 @@ window.VGSCharts = (() => {
       const d = hitboxes[idx].d;
       const tr = Number(d.trophies || 0);
       const trStr = tr > 0 ? `+${tr}` : String(tr);
-      tip.innerHTML = `<strong>${d.date}</strong><br/>Боёв: <span class="mono">${d.battles}</span> · Побед: <span class="mono pos">${d.wins}</span><br/>Δ кубки: <span class="mono">${trStr}</span>`;
+      tip.innerHTML = `<strong>${d.date}</strong><br/>Боёв: <span class="mono">${d.battles}</span> · Побед: <span class="mono pos">${d.wins}</span><br/>Прирост кубков: <span class="mono">${trStr}</span>`;
       tip.style.left = `${e.clientX + 14}px`;
       tip.style.top = `${e.clientY - 12}px`;
       tip.hidden = false;
