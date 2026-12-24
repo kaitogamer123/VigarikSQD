@@ -334,6 +334,9 @@ async def api_chats_gallery(request: web.Request) -> web.Response:
     items = []
     for r in rows:
         d = dict(r)
+        media_url = _build_media_url(d)
+        if not media_url:
+            continue
         uid = int(d["user_id"])
         mem = m_map.get(uid, {})
         grp = pinned_by_id.get(uid)
@@ -347,7 +350,7 @@ async def api_chats_gallery(request: web.Request) -> web.Response:
             "msg_type": d.get("msg_type"),
             "text": d.get("text") or "",
             "media_mime": d.get("media_mime") or "",
-            "media_url": _build_media_url(d),
+            "media_url": media_url,
             "created_at": d.get("created_at") or "",
         })
     return web.json_response({"items": items})
