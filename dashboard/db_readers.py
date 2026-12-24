@@ -1078,15 +1078,21 @@ def get_battles_and_meta(q: str = "", mode: str = "", btype: str = "", result: s
             reverse=True,
         )[:15]
 
-        # Неактив: сначала те, у кого вообще нет боёв, затем у кого больше часов без игры
-        top_inactive = sorted(
+        # Неактив: сначала те, у кого вообще нет боёв, затем у кого больше часов без игры.
+        # Показываем минимум 15 человек, но если неактивных >= 2 дней больше 15 — показываем всех их.
+        sorted_inactive = sorted(
             activity_rows,
             key=lambda x: (
                 0 if x["inactive_hours"] is None else 1,
                 -(x["inactive_hours"] or 0.0),
                 x["games"],
             ),
-        )[:25]
+        )
+        inactive_2plus_count = sum(
+            1 for x in sorted_inactive
+            if x["inactive_days"] is None or x["inactive_days"] >= 2
+        )
+        top_inactive = sorted_inactive[:max(15, inactive_2plus_count)]
     finally:
         sconn.close()
 
