@@ -223,6 +223,12 @@
         <section class="tab-view" id="tab-battles">
           <div class="toolbar">
             <input id="batSearch" class="input-well grow" placeholder="Игрок, #TAG, карта, бравлер..." />
+            <select id="batClan" class="select-well">
+              <option value="">Все кланы</option>
+              <option value="squad">ViGarik Squad</option>
+              <option value="academy">ViGarik Academy</option>
+              <option value="events">ViGarik Events</option>
+            </select>
             <select id="batDays" class="select-well">
               <option value="1">24 часа</option>
               <option value="7" selected>7 дней</option>
@@ -237,6 +243,51 @@
               <option value="draw">Ничьи</option>
             </select>
             <label class="check-well"><input type="checkbox" id="batStar" /> Star Player</label>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>🔥 Топ по активу в игре</h2>
+                <span class="muted small">больше всего боёв за период</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Игрок</th>
+                      <th>Клан</th>
+                      <th class="num">Боёв</th>
+                      <th class="num">WR</th>
+                      <th class="num">Δ Кубки</th>
+                    </tr>
+                  </thead>
+                  <tbody id="topActiveTbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>💤 Топ по неактиву в игре</h2>
+                <span class="muted small">дольше всего без боёв</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>Игрок</th>
+                      <th>Клан</th>
+                      <th class="num">Неактив</th>
+                      <th class="num">Боёв</th>
+                      <th>Последний бой (UTC)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="topInactiveTbody"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
 
           <div class="grid-2">
@@ -533,8 +584,8 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script src="/static/material_you.js?v=3"></script>
-  <script src="/static/charts.js?v=3"></script>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/material_you.js?v=4"></script>
+  <script src="/static/charts.js?v=4"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

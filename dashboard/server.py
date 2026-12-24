@@ -104,6 +104,7 @@ async def api_battles(request: web.Request) -> web.Response:
         days=int(q.get("days", 7) or 7),
         page=int(q.get("page", 1) or 1),
         per_page=int(q.get("per_page", 50) or 50),
+        clan=q.get("clan", ""),
     )
     return web.json_response(data)
 

@@ -613,20 +613,36 @@ def get_member_detail(user_id: int) -> dict | None:
 # ─── 3. БОИ И МЕТА ───────────────────────────────────────────────────────────
 
 def get_battles_and_meta(q: str = "", mode: str = "", btype: str = "", result: str = "",
-                         star_only: bool = False, days: int = 7, page: int = 1, per_page: int = 50) -> dict:
-    # Карта тег -> ник/клан из vigarik.db
+                         star_only: bool = False, days: int = 7, page: int = 1, per_page: int = 50,
+                         clan: str = "") -> dict:
+    # Карта тег -> ник/клан/кубки из vigarik.db (только не скрытые)
     tag_map: dict[str, dict] = {}
+    clan_members_tags: list[dict] = []
     vconn = _open_ro(VIGARIK_DB)
     if vconn:
         try:
-            for r in vconn.execute("SELECT user_id, game_nick, username, player_tag, clan FROM members").fetchall():
+            mcols = _table_cols(vconn, "members")
+            hidden_sql = "COALESCE(hidden, 0) = 0" if "hidden" in mcols else "1=1"
+            for r in vconn.execute(
+                f"SELECT user_id, game_nick, username, player_tag, clan, trophies, registered "
+                f"FROM members WHERE {hidden_sql}"
+            ).fetchall():
                 nt = _norm_tag(r["player_tag"])
-                if nt:
-                    tag_map[nt] = {
-                        "user_id": r["user_id"],
-                        "nick": r["game_nick"] or r["username"] or nt,
-                        "clan": r["clan"] or "",
-                    }
+                if not nt:
+                    continue
+                info = {
+                    "user_id": r["user_id"],
+                    "nick": r["game_nick"] or r["username"] or f"#{nt}",
+                    "clan": (r["clan"] or "").strip(),
+                    "clan_label": CLAN_LABELS.get((r["clan"] or "").strip(), "—"),
+                    "trophies": _safe_int(r["trophies"]),
+                    "registered": _safe_int(r["registered"]) == 1,
+                    "tag": nt,
+                }
+                tag_map[nt] = info
+                if info["registered"] and info["clan"] in ("squad", "academy", "events"):
+                    if not clan or info["clan"] == clan:
+                        clan_members_tags.append(info)
         finally:
             vconn.close()
 
@@ -634,7 +650,11 @@ def get_battles_and_meta(q: str = "", mode: str = "", btype: str = "", result: s
     if not sconn or not _table_exists(sconn, "battles"):
         if sconn:
             sconn.close()
-        return {"items": [], "total": 0, "page": 1, "pages": 1, "modes": [], "leaderboard": [], "brawlers": []}
+        return {
+            "items": [], "total": 0, "page": 1, "pages": 1,
+            "modes": [], "leaderboard": [], "brawlers": [],
+            "top_active": [], "top_inactive": [],
+        }
 
     try:
         bcols = _table_cols(sconn, "battles")
@@ -655,6 +675,14 @@ def get_battles_and_meta(q: str = "", mode: str = "", btype: str = "", result: s
             params.append(result)
         if star_only and has_star:
             where.append("star_player = 1")
+        if clan:
+            clan_tags = [t for t, info in tag_map.items() if info["clan"] == clan]
+            if clan_tags:
+                ph = ",".join("?" for _ in clan_tags)
+                where.append(f"player_tag IN ({ph})")
+                params.extend(clan_tags)
+            else:
+                where.append("1=0")
         if q.strip():
             ql = q.strip().lower()
             matching_tags = [t for t, info in tag_map.items() if ql in (info["nick"] or "").lower() or ql in t.lower()]
@@ -763,6 +791,87 @@ def get_battles_and_meta(q: str = "", mode: str = "", btype: str = "", result: s
                     "winrate": round(w * 100.0 / (w + l), 1) if (w + l) > 0 else 0.0,
                     "stars": _safe_int(r["stars"]),
                 })
+
+        # ── Топ по активу и топ по неактиву в игре ──
+        win_by_tag: dict[str, dict] = {}
+        for r in sconn.execute(
+            f"""SELECT player_tag, COUNT(*) AS games,
+                       SUM(CASE WHEN ({OUTCOME_SQL}) = 'victory' THEN 1 ELSE 0 END) AS wins,
+                       SUM(CASE WHEN ({OUTCOME_SQL}) = 'defeat' THEN 1 ELSE 0 END) AS losses,
+                       COALESCE(SUM(trophy_change), 0) AS tr_delta,
+                       MAX(battle_time) AS last_win_battle
+                FROM battles
+                WHERE datetime(battle_time) >= datetime('now', '-{days} days')
+                GROUP BY player_tag"""
+        ).fetchall():
+            nt = _norm_tag(r["player_tag"])
+            w, l = _safe_int(r["wins"]), _safe_int(r["losses"])
+            win_by_tag[nt] = {
+                "games": _safe_int(r["games"]),
+                "winrate": round(w * 100.0 / (w + l), 1) if (w + l) > 0 else 0.0,
+                "trophy_delta": _safe_int(r["tr_delta"]),
+                "last_battle": r["last_win_battle"] or "",
+            }
+
+        last_all_by_tag: dict[str, str] = {}
+        for r in sconn.execute(
+            "SELECT player_tag, MAX(battle_time) AS last_time FROM battles GROUP BY player_tag"
+        ).fetchall():
+            last_all_by_tag[_norm_tag(r["player_tag"])] = r["last_time"] or ""
+
+        now_utc = datetime.utcnow()
+        activity_rows = []
+        for info in clan_members_tags:
+            nt = info["tag"]
+            wst = win_by_tag.get(nt, {"games": 0, "winrate": 0.0, "trophy_delta": 0, "last_battle": ""})
+            last_t = last_all_by_tag.get(nt) or wst["last_battle"] or ""
+            inactive_hours = None
+            inactive_days = None
+            inactive_label = "Нет боёв"
+            if last_t:
+                try:
+                    dt = datetime.strptime(last_t[:19], "%Y-%m-%d %H:%M:%S")
+                    diff_h = max(0.0, (now_utc - dt).total_seconds() / 3600.0)
+                    inactive_hours = round(diff_h, 1)
+                    inactive_days = int(diff_h // 24)
+                    if inactive_days >= 1:
+                        inactive_label = f"{inactive_days} дн."
+                    elif diff_h >= 1:
+                        inactive_label = f"{int(diff_h)} ч."
+                    else:
+                        inactive_label = "< 1 ч."
+                except Exception:
+                    pass
+            activity_rows.append({
+                "user_id": info["user_id"],
+                "nick": info["nick"],
+                "clan": info["clan"],
+                "clan_label": info["clan_label"],
+                "trophies": info["trophies"],
+                "games": wst["games"],
+                "winrate": wst["winrate"],
+                "trophy_delta": wst["trophy_delta"],
+                "last_battle": last_t,
+                "inactive_hours": inactive_hours,
+                "inactive_days": inactive_days,
+                "inactive_label": inactive_label,
+            })
+
+        top_active = sorted(
+            [r for r in activity_rows if r["games"] > 0],
+            key=lambda x: (x["games"], x["trophy_delta"]),
+            reverse=True,
+        )[:15]
+
+        # Неактив: сначала те, у кого вообще нет боёв, затем у кого больше часов без игры
+        top_inactive = sorted(
+            activity_rows,
+            key=lambda x: (
+                0 if x["inactive_hours"] is None else 1,
+                -(x["inactive_hours"] or 0.0),
+                x["games"],
+            ),
+        )[:25]
     finally:
         sconn.close()
 
@@ -774,6 +883,8 @@ def get_battles_and_meta(q: str = "", mode: str = "", btype: str = "", result: s
         "modes": modes,
         "leaderboard": leaderboard,
         "brawlers": brawlers,
+        "top_active": top_active,
+        "top_inactive": top_inactive,
     }
 
 

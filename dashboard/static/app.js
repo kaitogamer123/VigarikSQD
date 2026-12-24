@@ -473,6 +473,7 @@
   async function loadBattles() {
     const qs = new URLSearchParams({
       q: $("#batSearch").value.trim(),
+      clan: $("#batClan").value,
       days: $("#batDays").value,
       mode: $("#batMode").value,
       result: $("#batResult").value,
@@ -481,6 +482,42 @@
       per_page: "50",
     });
     const data = await apiGet(`/api/battles?${qs}`);
+
+    // Топ по активу в игре
+    $("#topActiveTbody").innerHTML = (data.top_active || []).length
+      ? data.top_active
+          .map((r, idx) => `
+            <tr class="clickable" data-uid="${r.user_id}">
+              <td class="mono muted">${idx + 1}</td>
+              <td><strong>${esc(r.nick)}</strong></td>
+              <td class="small muted">${esc(r.clan_label)}</td>
+              <td class="num"><strong>${fmtNum(r.games)}</strong></td>
+              <td class="num ${r.winrate >= 50 ? "pos" : "neg"}">${r.winrate}%</td>
+              <td class="num">${fmtDelta(r.trophy_delta)}</td>
+            </tr>`)
+          .join("")
+      : `<tr><td colspan="6" class="muted">Нет активных боёв за период.</td></tr>`;
+
+    // Топ по неактиву в игре
+    $("#topInactiveTbody").innerHTML = (data.top_inactive || []).length
+      ? data.top_inactive
+          .map((r) => {
+            const cls = r.inactive_days === null || r.inactive_days >= 7 ? "bad" : r.inactive_days >= 3 ? "warn" : "ok";
+            return `
+              <tr class="clickable" data-uid="${r.user_id}">
+                <td><strong>${esc(r.nick)}</strong></td>
+                <td class="small muted">${esc(r.clan_label)}</td>
+                <td class="num"><span class="pill ${cls}">${esc(r.inactive_label)}</span></td>
+                <td class="num muted">${r.games}</td>
+                <td class="mono small muted">${esc((r.last_battle || "—").slice(0, 16))}</td>
+              </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="5" class="muted">Нет данных по участникам.</td></tr>`;
+
+    $$("#topActiveTbody tr[data-uid], #topInactiveTbody tr[data-uid]").forEach((tr) =>
+      tr.addEventListener("click", () => openMemberDrawer(Number(tr.dataset.uid)))
+    );
 
     // Обновляем список режимов, сохраняя выбранный
     const modeSel = $("#batMode");
@@ -1386,7 +1423,7 @@
 
     const reloadBat = debounce(() => { state.batPage = 1; loadBattles(); }, 250);
     $("#batSearch").addEventListener("input", reloadBat);
-    ["#batDays", "#batMode", "#batResult", "#batStar"].forEach((id) =>
+    ["#batClan", "#batDays", "#batMode", "#batResult", "#batStar"].forEach((id) =>
       $(id).addEventListener("change", () => { state.batPage = 1; loadBattles(); })
     );
 
