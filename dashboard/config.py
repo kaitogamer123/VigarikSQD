@@ -55,4 +55,5 @@ ROLE_LABELS = {
     "veteran": "Ветеран",
     "helper": "Хелпер",
     "member": "Участник",
+    "old": "Олд",
 }

@@ -80,7 +80,8 @@ def build_violations_data(
             continue
         uid = int(uid)
         clan = (m.get("clan") or "").strip()
-        if clan not in ("squad", "academy", "events"):
+        role = (m.get("role") or "member").strip()
+        if role == "old" or clan not in ("squad", "academy", "events"):
             continue
         reg = int(m.get("registered") or 0) == 1
         nick = str(m.get("game_nick") or m.get("first_name") or m.get("username") or uid)

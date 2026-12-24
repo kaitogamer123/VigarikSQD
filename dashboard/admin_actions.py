@@ -239,7 +239,7 @@ async def handle_member_update(request: web.Request) -> web.Response:
     new_clan = body.get("clan")
     new_goal = body.get("push_goal")
 
-    valid_roles = {"president", "grand_vice", "vice", "veteran", "helper", "member"}
+    valid_roles = {"president", "grand_vice", "vice", "veteran", "helper", "member", "old"}
     valid_clans = {"squad", "academy", "events", ""}
     valid_goals = {"trophies", "league", ""}
 
@@ -265,7 +265,7 @@ async def handle_member_update(request: web.Request) -> web.Response:
             if os.path.exists(admins_path):
                 with open(admins_path, "r", encoding="utf-8") as fh:
                     lines = [ln for ln in fh if not ln.strip().startswith(f"{user_id}:")]
-            if r != "member":
+            if r not in ("member", "old"):
                 lines.append(f"{user_id}:{uname}:{r}:{clan_val}\n")
             with open(admins_path, "w", encoding="utf-8") as fh:
                 fh.writelines(lines)

@@ -89,6 +89,7 @@
     veteran: "Ветеран",
     helper: "Хелпер",
     member: "Участник",
+    old: "Олд",
   };
 
   const BRACKET_RU = {
@@ -414,6 +415,7 @@
     return `
       <div class="member-edit-bar">
         <select id="${prefix}EditRole" class="select-well" title="Роль">
+          <option value="old" ${curRole === "old" ? "selected" : ""}>Олд (без клана)</option>
           <option value="member" ${curRole === "member" ? "selected" : ""}>Участник</option>
           <option value="helper" ${curRole === "helper" ? "selected" : ""}>Хелпер</option>
           <option value="veteran" ${curRole === "veteran" ? "selected" : ""}>Ветеран</option>
@@ -438,6 +440,12 @@
   }
 
   function wireMemberEditBar(userId, prefix, onSaved) {
+    $(`#${prefix}EditRole`)?.addEventListener("change", (e) => {
+      if (e.target.value === "old") {
+        const clanSel = $(`#${prefix}EditClan`);
+        if (clanSel) clanSel.value = "";
+      }
+    });
     $(`#${prefix}SaveMemberBtn`)?.addEventListener("click", async () => {
       const btn = $(`#${prefix}SaveMemberBtn`);
       btn.disabled = true;

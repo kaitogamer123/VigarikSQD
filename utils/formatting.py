@@ -90,6 +90,7 @@ def format_roster(clan: str, members: list[dict]) -> str:
         "veteran": "⊱━━━━━━━━━━━━━━━━━━━━━━⊰\n†★ Ветераны ★†",
         "helper": "⊱━━━━━━━━━━━━━━━━━━━━━━⊰\n†★ Помощники ★†",
         "member": "⊱━━━━━━━━━━━━━━━━━━━━━━⊰\nУчастники клана:",
+        "old": "⊱━━━━━━━━━━━━━━━━━━━━━━⊰\n🏛️ Олды:",
     }
     counter = 1
     for role in role_order:

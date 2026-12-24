@@ -27,7 +27,8 @@ def format_clan_roster(clan_key: str, members: list[dict]) -> str:
         "vice": [],
         "veteran": [],
         "helper": [],
-        "member": []
+        "member": [],
+        "old": [],
     }
 
     for m in members:
@@ -39,7 +40,7 @@ def format_clan_roster(clan_key: str, members: list[dict]) -> str:
     counter = 1
 
     # Отрезки иерархии
-    role_order = ["president", "grand_vice", "vice", "veteran", "helper", "member"]
+    role_order = ["president", "grand_vice", "vice", "veteran", "helper", "member", "old"]
 
     for role in role_order:
         group_members = roles_groups[role]

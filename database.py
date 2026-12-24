@@ -260,7 +260,8 @@ async def get_clan_members(clan: str) -> List[dict]:
                 " WHEN 'vice' THEN 3 "
                 " WHEN 'veteran' THEN 4 "
                 " WHEN 'helper' THEN 5 "
-                " ELSE 6 END, trophies DESC, joined_at", (clan,),
+                " WHEN 'member' THEN 6 "
+                " ELSE 7 END, trophies DESC, joined_at", (clan,),
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
 async def get_all_members() -> List[dict]:

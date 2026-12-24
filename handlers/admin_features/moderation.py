@@ -19,7 +19,7 @@ router = Router()
 
 # Порядок иерархии ролей для кнопок Повысить/Понизить
 # Список построен от самой высшей роли к самой низшей
-HIERARCHY = ["president", "grand_vice", "vice", "veteran", "helper", "member"]
+HIERARCHY = ["president", "grand_vice", "vice", "veteran", "helper", "member", "old"]
 
 
 # ─── СТАРТОВЫЙ ШАГ: ВЫБОР ДЕЙСТВИЯ (ДОБАВИТЬ ИЛИ ИЗМЕНИТЬ) ──────────────────────
@@ -312,9 +312,9 @@ async def execute_role_confirm_cb(call: CallbackQuery, bot: Bot):
                     if not line.strip().startswith(f"{target_id}:"):
                         lines.append(line)
 
-                        # Авто-очистка файла: если пользователя понизили до рядового member,
+        # Авто-очистка файла: если пользователя понизили до рядового member или old,
         # его строку в файл НЕ добавляем (он перестал быть админом)
-        if new_role != "member":
+        if new_role not in ("member", "old"):
             lines.append(f"{target_id}:{uname}:{new_role}:{clan}\n")
 
         with open(config.ADMINS_FILE_PATH, "w", encoding="utf-8") as f:
