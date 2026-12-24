@@ -1,0 +1,1297 @@
+(() => {
+  "use strict";
+
+  const state = {
+    tab: "overview",
+    memPage: 1,
+    batPage: 1,
+    overviewCache: null,
+    logEventSource: null,
+    logLines: [],
+    activeChatUid: null,
+    chatMode: "dialogs",
+    chatPollTimer: null,
+  };
+
+  const TAB_TITLES = {
+    overview: "Обзор сети",
+    members: "Участники и твинки",
+    battles: "Бои и мета",
+    push: "Сезонный пуш",
+    league: "Составы, скримы и LFT",
+    tournaments: "Турниры",
+    moderation: "Модерация и админ-лог",
+    chats: "Чаты бота и медиа",
+    logs: "Логи и состояние БД",
+  };
+
+  const STATUS_RU = {
+    pending: "Ожидает",
+    approved: "Одобрено",
+    answered: "Отвечено",
+    rejected: "Отклонено",
+    resolved: "Решено",
+    solved: "Решено",
+    closed: "Закрыто",
+    completed: "Завершён",
+    searching: "Поиск соперника",
+    invited: "Приглашение",
+    scheduled: "Запланирован",
+    awaiting_scores: "Ожидает счёт",
+    cancelled: "Отменён",
+    expired: "Истёк",
+    registration: "Регистрация",
+    running: "Идёт",
+    finished: "Завершён",
+    done: "Сыгран",
+    bye: "Автопроход",
+  };
+
+  const RESOLUTION_RU = {
+    resolved_web: "Закрыто из панели",
+    ignored_web: "Проигнорировано из панели",
+    moved: "Перевод в клан",
+    move: "Перевод в клан",
+    twink: "Привязан как твинк",
+    admin: "Админ-доступ",
+    keep: "Оставлен в прежнем клане",
+    kick: "Исключён",
+    ignored: "Проигнорировано",
+  };
+
+  const SCRIM_TYPE_RU = {
+    normal: "Обычный",
+    random: "Рандом",
+    friendly: "Товарищеский",
+  };
+
+  const GOAL_RU = {
+    trophies: "🏆 Трофеи",
+    league: "🏅 Лига",
+  };
+
+  const CLAN_RU = {
+    squad: "ViGarik Squad",
+    academy: "ViGarik Academy",
+    events: "ViGarik Events",
+  };
+
+  const ROLE_RU = {
+    president: "Президент",
+    grand_vice: "Гранд Вице",
+    vice: "Вице",
+    veteran: "Ветеран",
+    helper: "Хелпер",
+    member: "Участник",
+  };
+
+  const BRACKET_RU = {
+    main: "Основная",
+    third: "3-е место",
+  };
+
+  const BATTLE_RES_RU = {
+    victory: "Победа",
+    defeat: "Поражение",
+    draw: "Ничья",
+  };
+
+  function ruStatus(val) {
+    const k = String(val || "").trim().toLowerCase();
+    return STATUS_RU[k] || val || "—";
+  }
+
+  function ruResolution(val) {
+    const k = String(val || "").trim().toLowerCase();
+    return RESOLUTION_RU[k] || val || "";
+  }
+
+  function ruClan(val) {
+    const k = String(val || "").trim().toLowerCase();
+    return CLAN_RU[k] || val || "—";
+  }
+
+  function ruRole(val) {
+    const k = String(val || "").trim().toLowerCase();
+    return ROLE_RU[k] || val || "Участник";
+  }
+
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  function esc(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtNum(n) {
+    const num = Number(n || 0);
+    return Number.isFinite(num) ? num.toLocaleString("ru-RU") : "0";
+  }
+
+  function fmtDelta(n) {
+    const num = Number(n || 0);
+    if (num > 0) return `<span class="pos">+${fmtNum(num)}</span>`;
+    if (num < 0) return `<span class="neg">${fmtNum(num)}</span>`;
+    return `<span class="muted">0</span>`;
+  }
+
+  function toast(msg, isError = false) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.style.borderColor = isError ? "var(--signal)" : "var(--accent)";
+    el.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  async function apiGet(url) {
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (res.status === 401) {
+      location.href = "/login";
+      throw new Error("unauthorized");
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function apiPost(url, body = {}) {
+    const res = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
+      },
+      body: JSON.stringify(body),
+    });
+    if (res.status === 401) {
+      location.href = "/login";
+      throw new Error("unauthorized");
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  // ─── ПАЛИТРА (Material You) ──────────────────────────────────────────────
+  function initPalette() {
+    VGSMaterialYou.initRipple();
+    VGSMaterialYou.mountThemeControls($("#railThemeBox"));
+    window.addEventListener("vgs:themechange", () => {
+      if (state.overviewCache && state.tab === "overview") {
+        requestAnimationFrame(() => renderOverviewCharts(state.overviewCache));
+      }
+    });
+  }
+
+  // ─── НАВИГАЦИЯ ───────────────────────────────────────────────────────────
+  function switchTab(tab) {
+    state.tab = tab;
+    $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    $$(".tab-view").forEach((s) => s.classList.toggle("active", s.id === `tab-${tab}`));
+    $("#pageTitle").textContent = TAB_TITLES[tab] || tab;
+    VGSMaterialYou.updateNavIndicator();
+
+    if (tab !== "logs") stopLogStream();
+    if (tab !== "chats") stopChatPoll();
+    loadActiveTab();
+  }
+
+  async function loadActiveTab() {
+    try {
+      $("#pageMeta").textContent = "Обновление...";
+      if (state.tab === "overview") await loadOverview();
+      else if (state.tab === "members") await loadMembers();
+      else if (state.tab === "battles") await loadBattles();
+      else if (state.tab === "push") await loadPush();
+      else if (state.tab === "league") await loadLeague();
+      else if (state.tab === "tournaments") await loadTournaments();
+      else if (state.tab === "moderation") await loadModeration();
+      else if (state.tab === "chats") await loadChatsTab();
+      else if (state.tab === "logs") await loadLogsAndSystem();
+      $("#pageMeta").textContent = `Обновлено в ${new Date().toLocaleTimeString("ru-RU")}`;
+    } catch (err) {
+      if (err.message !== "unauthorized") {
+        $("#pageMeta").textContent = `Ошибка: ${err.message}`;
+        toast(`Ошибка загрузки: ${err.message}`, true);
+      }
+    }
+  }
+
+  // ─── 1. ОБЗОР ────────────────────────────────────────────────────────────
+  async function loadOverview() {
+    const data = await apiGet("/api/overview");
+    state.overviewCache = data;
+    const k = data.kpi;
+
+    const pendingMod = (k.proposals_pending || 0) + (k.conflicts_pending || 0);
+    const badge = $("#modBadge");
+    badge.textContent = String(pendingMod);
+    badge.hidden = pendingMod === 0;
+
+    const kpis = [
+      { label: "Участников", val: fmtNum(k.members_total), sub: `${k.members_registered} рег · ${k.twinks_total} твинков` },
+      { label: "Кубки сети", val: fmtNum(k.total_trophies), sub: k.top_player ? `ТОП-1: ${k.top_player.nick} (${fmtNum(k.top_player.trophies)})` : "—" },
+      { label: "Боёв (7д)", val: fmtNum(k.battles_7d), sub: `${fmtNum(k.battles_24h)} за 24ч · WR ${k.winrate_7d}%` },
+      { label: "Дельта кубков (7д)", val: (k.trophy_delta_7d >= 0 ? "+" : "") + fmtNum(k.trophy_delta_7d), sub: "по истории боёв" },
+      { label: "Составы и скримы", val: `${k.leagues_total} / ${k.scrims_active}`, sub: `${k.leagues_verified} вериф · ${k.lft_active} LFT` },
+      { label: "Модерация и турниры", val: `${pendingMod} / ${k.tournaments_active}`, sub: `${k.proposals_pending} предл · ${k.conflicts_pending} конфл` },
+    ];
+    $("#overviewKpis").innerHTML = kpis
+      .map((c) => `
+        <div class="kpi-cell">
+          <div class="kpi-label">${esc(c.label)}</div>
+          <div class="kpi-value">${esc(c.val)}</div>
+          <div class="kpi-sub">${esc(c.sub)}</div>
+        </div>`)
+      .join("");
+
+    renderOverviewCharts(data);
+
+    // Топ бравлеры
+    const maxGames = Math.max(1, ...(data.top_brawlers || []).map((b) => b.games));
+    $("#overviewBrawlers").innerHTML = (data.top_brawlers || []).length
+      ? data.top_brawlers
+          .map((b) => `
+            <div class="bar-row">
+              <div class="bar-meta">
+                <span>${esc(b.brawler)}</span>
+                <span class="mono muted">${b.games} игр · <span class="${b.winrate >= 50 ? "pos" : "neg"}">${b.winrate}%</span></span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.round((b.games * 100) / maxGames)}%"></div></div>
+            </div>`)
+          .join("")
+      : `<div class="muted small">Пока нет данных по бравлерам за 14 дней.</div>`;
+
+    // Прогресс пуша
+    const ps = data.push_summary || { trophies: 0, league: 0, undecided: 0, total: 0 };
+    const tPct = ps.total ? Math.round((ps.trophies * 100) / ps.total) : 0;
+    const lPct = ps.total ? Math.round((ps.league * 100) / ps.total) : 0;
+    const uPct = Math.max(0, 100 - tPct - lPct);
+    $("#overviewPush").innerHTML = `
+      <div class="push-bar-multi">
+        <div style="width:${tPct}%;background:var(--accent-bright)" title="Трофеи"></div>
+        <div style="width:${lPct}%;background:var(--amber)" title="Лига"></div>
+        <div style="width:${uPct}%;background:var(--hairline-strong)" title="Не выбрали"></div>
+      </div>
+      <div class="legend-row"><span>🏆 Пушат трофеи</span><span class="mono">${ps.trophies} (${tPct}%)</span></div>
+      <div class="legend-row"><span>🏅 Пушат лигу</span><span class="mono">${ps.league} (${lPct}%)</span></div>
+      <div class="legend-row"><span>❓ Не определились</span><span class="mono">${ps.undecided} (${uPct}%)</span></div>
+      <div class="muted small">Всего участников пуш-кланов: <span class="mono">${ps.total}</span></div>
+    `;
+
+    // События
+    $("#overviewEvents").innerHTML = (data.recent_events || []).length
+      ? data.recent_events
+          .map((e) => `
+            <div class="event-item">
+              <div class="bar-meta">
+                <strong>${esc(e.title)}</strong>
+                <span class="mono muted small">${esc((e.time || "").slice(0, 16))}</span>
+              </div>
+              <div class="muted small">${esc(e.subtitle)}</div>
+            </div>`)
+          .join("")
+      : `<div class="muted small">Новых предложек и конфликтов пока нет.</div>`;
+  }
+
+  function renderOverviewCharts(data) {
+    const total14 = (data.daily_battles || []).reduce((s, d) => s + (d.battles || 0), 0);
+    $("#battlesChartMeta").textContent = `${fmtNum(total14)} боёв · линия = победы`;
+    $("#clansChartMeta").textContent = `${(data.clans || []).length} групп`;
+    VGSCharts.drawDailyBattles($("#chartDailyBattles"), data.daily_battles);
+    VGSCharts.drawDonut($("#chartClans"), data.clans, $("#clansLegend"));
+  }
+
+  // ─── 2. УЧАСТНИКИ ────────────────────────────────────────────────────────
+  async function loadMembers() {
+    const qs = new URLSearchParams({
+      q: $("#memSearch").value.trim(),
+      clan: $("#memClan").value,
+      role: $("#memRole").value,
+      reg: $("#memReg").value,
+      sort: $("#memSort").value,
+      page: String(state.memPage),
+      per_page: "50",
+    });
+    const data = await apiGet(`/api/members?${qs}`);
+
+    $("#memPager").innerHTML = `
+      <span>Всего: <strong class="mono">${data.total}</strong></span>
+      <button class="btn-subtle small-ctrl" ${data.page <= 1 ? "disabled" : ""} id="memPrev">‹</button>
+      <span class="mono">${data.page} / ${data.pages}</span>
+      <button class="btn-subtle small-ctrl" ${data.page >= data.pages ? "disabled" : ""} id="memNext">›</button>
+    `;
+    $("#memPrev")?.addEventListener("click", () => { state.memPage--; loadMembers(); });
+    $("#memNext")?.addEventListener("click", () => { state.memPage++; loadMembers(); });
+
+    $("#memTbody").innerHTML = (data.items || []).length
+      ? data.items
+          .map((m) => `
+            <tr class="clickable" data-uid="${m.user_id}">
+              <td>
+                <div><strong>${esc(m.game_nick || m.first_name || "Без ника")}</strong></div>
+                <div class="muted mono small">${m.username ? "@" + esc(m.username) : "ID " + m.user_id}</div>
+              </td>
+              <td class="mono">${esc(m.player_tag || "—")}</td>
+              <td>
+                <div>${esc(m.clan_label)}</div>
+                <div class="muted small">${esc(m.role_label)}</div>
+              </td>
+              <td class="num">${fmtNum(m.trophies)}</td>
+              <td class="num">
+                <div>${fmtNum(m.ranked_elo)}</div>
+                <div class="muted small">${esc(m.ranked_season_max_rank || m.ranked_rank_name || "")}</div>
+              </td>
+              <td class="num">
+                <div>${m.battles_7d} <span class="muted">/</span> <span class="${m.winrate_7d >= 50 ? "pos" : "neg"}">${m.winrate_7d}%</span></div>
+                <div class="small">${fmtDelta(m.trophy_delta_7d)} 🏆</div>
+              </td>
+              <td>${m.push_goal === "trophies" ? '<span class="pill ok">🏆 Трофеи</span>' : m.push_goal === "league" ? '<span class="pill warn">🏅 Лига</span>' : '<span class="muted">—</span>'}</td>
+              <td>${m.registered ? '<span class="pill ok">Рег</span>' : '<span class="pill">Без рег</span>'}</td>
+            </tr>`)
+          .join("")
+      : `<tr><td colspan="8" class="muted">Никого не найдено по выбранным фильтрам.</td></tr>`;
+
+    $$("#memTbody tr[data-uid]").forEach((tr) => {
+      tr.addEventListener("click", () => openMemberDrawer(Number(tr.dataset.uid)));
+    });
+
+    // Твинки
+    const tw = data.twinks || [];
+    $("#twinksCount").textContent = `${tw.length} записей`;
+    $("#twinksTbody").innerHTML = tw.length
+      ? tw
+          .map((t) => `
+            <tr>
+              <td><strong>${esc(t.game_nick)}</strong></td>
+              <td class="mono">${esc(t.player_tag)}</td>
+              <td>${esc(ruClan(t.clan))}</td>
+              <td>${esc(ruRole(t.role || "member"))}</td>
+              <td class="num">${fmtNum(t.trophies)}</td>
+              <td class="mono small">${esc(t.owner_nick || t.owner_username || t.owner_user_id)}</td>
+            </tr>`)
+          .join("")
+      : `<tr><td colspan="6" class="muted">Твинков нет.</td></tr>`;
+  }
+
+  async function openMemberDrawer(userId) {
+    openDrawer("Загрузка профиля...", `TG ID ${userId}`, `<div class="muted">Загружаю данные...</div>`);
+    try {
+      const d = await apiGet(`/api/members/${userId}`);
+      const m = d.member;
+      const w24 = (d.windows || {})["24h"] || {};
+      const w7 = (d.windows || {})["7d"] || {};
+      const w30 = (d.windows || {})["30d"] || {};
+      const wAll = (d.windows || {})["all"] || {};
+
+      $("#drawerTitle").textContent = m.game_nick || m.username || `ID ${m.user_id}`;
+      $("#drawerSub").textContent = `${m.player_tag || "нет тега"} · ${d.clan_label} · ${d.role_label} · TG ${m.user_id}`;
+
+      const tile = (name, w) => `
+        <div class="stat-tile">
+          <div class="muted small">${name}</div>
+          <div class="mono"><strong>${w.battles || 0}</strong> боёв</div>
+          <div class="small mono">WR ${w.winrate || 0}% · ${fmtDelta(w.trophy_delta || 0)} 🏆</div>
+        </div>`;
+
+      const brawlersHtml = (d.top_brawlers || []).length
+        ? d.top_brawlers
+            .map((b) => `<span class="pill">${esc(b.brawler)} · ${b.games} (${b.winrate}%)</span>`)
+            .join(" ")
+        : `<span class="muted small">Нет данных</span>`;
+
+      const battlesHtml = (d.recent_battles || []).length
+        ? `<div class="table-wrap"><table class="data-table compact">
+            <thead><tr><th>Время</th><th>Режим / Карта</th><th>Бравлер</th><th>Исход</th><th class="num">Δ</th></tr></thead>
+            <tbody>${d.recent_battles
+              .map((b) => `
+                <tr>
+                  <td class="mono small">${esc((b.battle_time || "").slice(5, 16))}</td>
+                  <td><div>${esc(b.mode)}</div><div class="muted small">${esc(b.map)}</div></td>
+                  <td>${esc(b.brawler || "—")} ${b.star_player ? "★" : ""}</td>
+                  <td>${esc(BATTLE_RES_RU[String(b.result || "").toLowerCase()] || (b.rank ? "#" + b.rank : "—"))}</td>
+                  <td class="num">${b.ranked_elo_change ? fmtDelta(b.ranked_elo_change) + " ELO" : fmtDelta(b.trophy_change)}</td>
+                </tr>`)
+              .join("")}</tbody></table></div>`
+        : `<div class="muted small">История боёв пока пуста.</div>`;
+
+      $("#drawerBody").innerHTML = `
+        <div class="stat-tiles">
+          <div class="stat-tile"><div class="muted small">Кубки</div><div class="mono"><strong>${fmtNum(m.trophies)}</strong></div></div>
+          <div class="stat-tile"><div class="muted small">Ranked ELO</div><div class="mono"><strong>${fmtNum(m.ranked_elo)}</strong></div><div class="muted small">${esc(m.ranked_season_max_rank || "")}</div></div>
+          <div class="stat-tile"><div class="muted small">Состав</div><div>${d.league ? esc(d.league.name) : "—"}</div><div class="muted small">${d.league ? "MMR " + d.league.mmr : ""}</div></div>
+          <div class="stat-tile"><div class="muted small">Цель пуша</div><div>${d.push_goal ? esc(GOAL_RU[d.push_goal.goal] || d.push_goal.goal) : "—"}</div></div>
+        </div>
+
+        <div>
+          <div class="muted small" style="margin-bottom:6px">Статистика по окнам</div>
+          <div class="stat-tiles">
+            ${tile("24 часа", w24)}
+            ${tile("7 дней", w7)}
+            ${tile("30 дней", w30)}
+            ${tile("Всё время", wAll)}
+          </div>
+        </div>
+
+        <div>
+          <div class="muted small" style="margin-bottom:6px">Дельта кубков за 14 дней</div>
+          <div class="chart-well"><canvas id="chartPlayerTrend" height="130"></canvas></div>
+        </div>
+
+        <div>
+          <div class="muted small" style="margin-bottom:6px">Любимые бравлеры</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">${brawlersHtml}</div>
+        </div>
+
+        ${(d.twinks || []).length ? `<div><div class="muted small" style="margin-bottom:6px">Твинки игрока</div>${d.twinks.map((t) => `<span class="pill">${esc(t.game_nick)} (${esc(t.player_tag)}) · ${fmtNum(t.trophies)} 🏆</span>`).join(" ")}</div>` : ""}
+
+        <div>
+          <div class="muted small" style="margin-bottom:6px">Последние 25 боёв</div>
+          ${battlesHtml}
+        </div>
+      `;
+      requestAnimationFrame(() => VGSCharts.drawPlayerTrend($("#chartPlayerTrend"), d.daily_trend || []));
+    } catch (err) {
+      $("#drawerBody").innerHTML = `<div class="neg">Не удалось загрузить профиль: ${esc(err.message)}</div>`;
+    }
+  }
+
+  // ─── 3. БОИ И МЕТА ───────────────────────────────────────────────────────
+  async function loadBattles() {
+    const qs = new URLSearchParams({
+      q: $("#batSearch").value.trim(),
+      days: $("#batDays").value,
+      mode: $("#batMode").value,
+      result: $("#batResult").value,
+      star: $("#batStar").checked ? "1" : "0",
+      page: String(state.batPage),
+      per_page: "50",
+    });
+    const data = await apiGet(`/api/battles?${qs}`);
+
+    // Обновляем список режимов, сохраняя выбранный
+    const modeSel = $("#batMode");
+    const curMode = modeSel.value;
+    if (modeSel.options.length <= 1 && (data.modes || []).length) {
+      data.modes.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        modeSel.appendChild(opt);
+      });
+      modeSel.value = curMode;
+    }
+
+    $("#lbTbody").innerHTML = (data.leaderboard || []).length
+      ? data.leaderboard
+          .map((r) => `
+            <tr class="${r.user_id ? "clickable" : ""}" ${r.user_id ? `data-uid="${r.user_id}"` : ""}>
+              <td><strong>${esc(r.nick)}</strong></td>
+              <td class="num">${r.games}</td>
+              <td class="num ${r.winrate >= 50 ? "pos" : "neg"}">${r.winrate}%</td>
+              <td class="num">${fmtDelta(r.trophy_delta)}</td>
+              <td class="num">${fmtDelta(r.elo_delta)}</td>
+              <td class="num">${r.stars}</td>
+            </tr>`)
+          .join("")
+      : `<tr><td colspan="6" class="muted">Нет данных за выбранный период.</td></tr>`;
+
+    $$("#lbTbody tr[data-uid]").forEach((tr) => tr.addEventListener("click", () => openMemberDrawer(Number(tr.dataset.uid))));
+
+    const maxB = Math.max(1, ...(data.brawlers || []).map((b) => b.games));
+    $("#metaBrawlers").innerHTML = (data.brawlers || []).length
+      ? data.brawlers
+          .map((b) => `
+            <div class="bar-row">
+              <div class="bar-meta">
+                <span>${esc(b.brawler)} <span class="muted small">★${b.stars}</span></span>
+                <span class="mono">${b.games} игр · <span class="${b.winrate >= 50 ? "pos" : "neg"}">${b.winrate}%</span></span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.round((b.games * 100) / maxB)}%"></div></div>
+            </div>`)
+          .join("")
+      : `<div class="muted small">Нет данных по бравлерам.</div>`;
+
+    $("#batPager").innerHTML = `
+      <span>Всего: <strong class="mono">${data.total}</strong></span>
+      <button class="btn-subtle small-ctrl" ${data.page <= 1 ? "disabled" : ""} id="batPrev">‹</button>
+      <span class="mono">${data.page} / ${data.pages}</span>
+      <button class="btn-subtle small-ctrl" ${data.page >= data.pages ? "disabled" : ""} id="batNext">›</button>
+    `;
+    $("#batPrev")?.addEventListener("click", () => { state.batPage--; loadBattles(); });
+    $("#batNext")?.addEventListener("click", () => { state.batPage++; loadBattles(); });
+
+    $("#batTbody").innerHTML = (data.items || []).length
+      ? data.items
+          .map((b) => {
+            const pillCls = b.outcome === "victory" ? "ok" : b.outcome === "defeat" ? "bad" : "";
+            const outcomeText = b.outcome === "victory" ? "Победа" : b.outcome === "defeat" ? "Поражение" : b.outcome === "draw" ? "Ничья" : (b.rank ? `#${b.rank}` : "—");
+            return `
+              <tr class="${b.user_id ? "clickable" : ""}" ${b.user_id ? `data-uid="${b.user_id}"` : ""}>
+                <td class="mono small">${esc((b.battle_time || "").slice(5, 19))}</td>
+                <td><strong>${esc(b.nick)}</strong> <span class="muted mono small">${esc(b.player_tag)}</span></td>
+                <td><div>${esc(b.mode)}</div><div class="muted small">${esc(b.map)}</div></td>
+                <td>${esc(b.brawler || "—")} ${b.star_player ? '<span class="warn">★</span>' : ""}</td>
+                <td><span class="pill ${pillCls}">${outcomeText}</span></td>
+                <td class="num">${b.ranked_elo_change ? fmtDelta(b.ranked_elo_change) + " ELO" : fmtDelta(b.trophy_change) + " 🏆"}</td>
+              </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="6" class="muted">Боёв по выбранным фильтрам нет.</td></tr>`;
+
+    $$("#batTbody tr[data-uid]").forEach((tr) => tr.addEventListener("click", () => openMemberDrawer(Number(tr.dataset.uid))));
+  }
+
+  // ─── 4. СЕЗОННЫЙ ПУШ (С ПРАВКОЙ МИНИМАЛОК) ──────────────────────────────
+  async function loadPush() {
+    const data = await apiGet("/api/push");
+    const normNames = {
+      trophies_main: "Трофеи + лига",
+      trophies_alt: "Трофеи без лиги",
+      league_main: "Лига + кубки",
+      league_alt: "Лига без кубков",
+    };
+
+    const html = Object.entries(data.clans || {})
+      .map(([clanKey, info]) => {
+        const normsHtml = Object.entries(info.norms || {})
+          .map(([k, v]) => `
+            <div class="norm-card">
+              <div class="bar-meta">
+                <strong>${esc(normNames[k] || k)}</strong>
+                <span class="mono pos">${fmtNum(v.min_trophies)} 🏆</span>
+              </div>
+              <div class="norm-edit-row">
+                <input class="input-well norm-coef" data-clan="${clanKey}" data-key="${k}" value="${v.coef}" title="Коэффициент" />
+                <input class="input-well norm-lg" data-clan="${clanKey}" data-key="${k}" value="${esc(v.league)}" title="Лига" />
+                <button class="btn-subtle small-ctrl btn-save-norm" data-clan="${clanKey}" data-key="${k}">✓</button>
+              </div>
+            </div>`)
+          .join("");
+
+        const rowsHtml = (info.players || [])
+          .map((p) => `
+            <tr class="clickable" data-uid="${p.user_id}">
+              <td><strong>${esc(p.nick)}</strong></td>
+              <td>${p.goal === "trophies" ? '<span class="pill ok">🏆 Трофеи</span>' : p.goal === "league" ? '<span class="pill warn">🏅 Лига</span>' : '<span class="pill">Не выбрал</span>'}</td>
+              <td class="num">${fmtNum(p.trophies)}</td>
+              <td class="num">${p.delta !== null ? fmtDelta(p.delta) : '<span class="muted">—</span>'}</td>
+              <td class="num">${fmtNum(p.target)}</td>
+              <td style="min-width:140px">
+                <div class="bar-track"><div class="bar-fill" style="width:${p.progress}%"></div></div>
+                <div class="muted mono small">${p.progress}% ${p.left > 0 ? `(−${fmtNum(p.left)})` : "✓"}</div>
+              </td>
+              <td class="small">${esc(p.ranked_max || "—")}</td>
+            </tr>`)
+          .join("");
+
+        return `
+          <div class="panel">
+            <div class="panel-head">
+              <h2>${esc(info.label)} · ТОП-1: ${esc(info.top_nick)} (${fmtNum(info.top_trophies)} 🏆)</h2>
+              <span class="muted mono small">Старт: ${esc(info.started_at || "не зафиксирован")}</span>
+            </div>
+            <div class="norm-grid">${normsHtml}</div>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr><th>Игрок</th><th>Цель</th><th class="num">Кубки</th><th class="num">Δ за сезон</th><th class="num">Порог</th><th>Прогресс</th><th>Макс. лига</th></tr>
+                </thead>
+                <tbody>${rowsHtml || '<tr><td colspan="7" class="muted">Нет игроков</td></tr>'}</tbody>
+              </table>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    $("#pushContainer").innerHTML = html || `<div class="panel muted">Нет данных по пушу.</div>`;
+
+    $$("#pushContainer tr[data-uid]").forEach((tr) => tr.addEventListener("click", () => openMemberDrawer(Number(tr.dataset.uid))));
+
+    $$(".btn-save-norm").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const clan = btn.dataset.clan;
+        const key = btn.dataset.key;
+        const coef = document.querySelector(`.norm-coef[data-clan="${clan}"][data-key="${key}"]`).value;
+        const league = document.querySelector(`.norm-lg[data-clan="${clan}"][data-key="${key}"]`).value;
+        try {
+          await apiPost("/api/admin/push/norm", { clan, key, coef, league });
+          toast(`Норма ${clan}.${key} сохранена`);
+          loadPush();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+  }
+
+  // ─── 5. ЛИГА, СОСТАВЫ, СКРИМЫ, LFT ───────────────────────────────────────
+  async function loadLeague() {
+    const data = await apiGet("/api/league");
+    const leagues = data.leagues || [];
+    $("#leaguesMeta").textContent = `${leagues.length} составов`;
+    $("#leaguesGrid").innerHTML = leagues.length
+      ? leagues
+          .map((l) => `
+            <div class="league-card">
+              <div class="bar-meta">
+                <strong>${esc(l.name)} <span class="muted mono">${esc(l.tag)}</span></strong>
+                <span class="mono pos">${l.mmr || 0} MMR</span>
+              </div>
+              <div class="bar-meta small">
+                <span>${l.is_verified ? '<span class="pill ok">Верифицирован</span>' : '<span class="pill">Без вериф</span>'}</span>
+                <span class="muted mono">${l.occupied}/4 слотов · ${l.is_open ? "Набор открыт" : "Закрыт"}</span>
+              </div>
+              <div class="league-slots">
+                ${(l.slots || [])
+                  .map((s) => `
+                    <div class="slot-row">
+                      <span>${s.slot_index}. ${esc(s.game_nick || "Свободно")}</span>
+                      <span class="muted small">${esc(s.role || "")}</span>
+                    </div>`)
+                  .join("")}
+              </div>
+            </div>`)
+          .join("")
+      : `<div class="muted small">Составов пока нет.</div>`;
+
+    const scrims = data.scrims || [];
+    $("#scrimsMeta").textContent = `${scrims.length} последних`;
+    $("#scrimsTbody").innerHTML = scrims.length
+      ? scrims
+          .map((s) => `
+            <tr>
+              <td class="mono muted">#${s.id}</td>
+              <td>${esc(s.challenger_name || "?")} vs ${esc(s.opponent_name || "Поиск...")}</td>
+              <td class="small">${esc(SCRIM_TYPE_RU[s.scrim_type] || s.scrim_type)} · ${esc(s.format)}</td>
+              <td class="mono">${s.challenger_score_a !== null ? `${s.challenger_score_a}:${s.challenger_score_b}` : "—"}</td>
+              <td class="mono small">${s.mmr_challenger !== null ? `${fmtDelta(s.mmr_challenger)} / ${fmtDelta(s.mmr_opponent)}` : "—"}</td>
+              <td><span class="pill ${s.status === "completed" ? "ok" : "warn"}">${esc(ruStatus(s.status))}</span></td>
+            </tr>`)
+          .join("")
+      : `<tr><td colspan="6" class="muted">Скримов нет.</td></tr>`;
+
+    const lft = data.lft || [];
+    $("#lftMeta").textContent = `${lft.length} активных`;
+    $("#lftList").innerHTML = lft.length
+      ? lft
+          .map((a) => `
+            <div class="mod-item">
+              <div class="bar-meta">
+                <strong>${esc(a.game_nick)} <span class="muted mono small">${esc(a.player_tag)}</span></strong>
+                <span class="mono">${fmtNum(a.trophies)} 🏆</span>
+              </div>
+              <div class="small">${esc(a.comment || "Без комментария")}</div>
+              <div class="muted mono small">Клан: ${esc(ruClan(a.clan))} · до ${esc((a.expires_at || "").slice(0, 16))}</div>
+            </div>`)
+          .join("")
+      : `<div class="muted small">Активных LFT-анкет сейчас нет.</div>`;
+  }
+
+  // ─── 6. ТУРНИРЫ ──────────────────────────────────────────────────────────
+  async function loadTournaments() {
+    const data = await apiGet("/api/tournaments");
+    const list = data.tournaments || [];
+    $("#tournMeta").textContent = `${list.length} турниров`;
+    $("#tournTbody").innerHTML = list.length
+      ? list
+          .map((t) => `
+            <tr class="clickable" data-tid="${t.id}">
+              <td class="mono">#${t.id}</td>
+              <td><strong>${esc(t.name || t.title || ("Турнир #" + t.id))}</strong> <span class="muted small">${esc(t.t_type)}</span></td>
+              <td class="mono">${esc(t.t_format || "—")}</td>
+              <td class="mono small">${esc(t.starts_at || "—")}</td>
+              <td class="num">${t.teams_count}${t.team_limit ? " / " + t.team_limit : ""}</td>
+              <td class="num">${t.matches_done} / ${t.matches_total}</td>
+              <td><span class="pill ${t.status === "running" ? "warn" : t.status === "finished" ? "ok" : ""}">${esc(ruStatus(t.status))}</span></td>
+            </tr>`)
+          .join("")
+      : `<tr><td colspan="7" class="muted">Турниров пока нет.</td></tr>`;
+
+    $$("#tournTbody tr[data-tid]").forEach((tr) => tr.addEventListener("click", () => openTournamentDrawer(Number(tr.dataset.tid))));
+  }
+
+  async function openTournamentDrawer(tid) {
+    openDrawer(`Турнир #${tid}`, "Загрузка...", `<div class="muted">Загружаю сетку...</div>`);
+    try {
+      const d = await apiGet(`/api/tournaments/${tid}`);
+      const t = d.tournament;
+      $("#drawerTitle").textContent = t.name || t.title || `Турнир #${t.id}`;
+      $("#drawerSub").textContent = `${t.t_type} · ${t.t_format || "—"} · ${ruStatus(t.status)} · старт ${t.starts_at || "—"}`;
+
+      const teamsHtml = (d.teams || []).length
+        ? d.teams.map((tm, i) => `<span class="pill">${i + 1}. ${esc(tm.name)}</span>`).join(" ")
+        : `<span class="muted small">Участников нет</span>`;
+
+      const matchesHtml = (d.matches || []).length
+        ? `<div class="table-wrap"><table class="data-table compact">
+            <thead><tr><th>Раунд</th><th>Матч</th><th>Счёт</th><th>Статус</th></tr></thead>
+            <tbody>${d.matches
+              .map((m) => `
+                <tr>
+                  <td class="mono small">${esc(BRACKET_RU[m.bracket] || m.bracket)} Р${m.round_no}.${m.slot_no}</td>
+                  <td>${esc(m.team_a_name)} vs ${esc(m.team_b_name)}</td>
+                  <td class="mono">${esc(m.score_text || "—")}</td>
+                  <td><span class="pill ${m.status === "done" ? "ok" : ""}">${esc(ruStatus(m.status))}</span></td>
+                </tr>`)
+              .join("")}</tbody></table></div>`
+        : `<div class="muted small">Сетка ещё не сформирована.</div>`;
+
+      $("#drawerBody").innerHTML = `
+        <div><div class="muted small" style="margin-bottom:6px">Участники (${(d.teams || []).length})</div><div style="display:flex;flex-wrap:wrap;gap:6px">${teamsHtml}</div></div>
+        <div><div class="muted small" style="margin-bottom:6px">Сетка матчей</div>${matchesHtml}</div>
+      `;
+    } catch (err) {
+      $("#drawerBody").innerHTML = `<div class="neg">Ошибка: ${esc(err.message)}</div>`;
+    }
+  }
+
+  // ─── 7. МОДЕРАЦИЯ (С ДЕЙСТВИЯМИ) ─────────────────────────────────────────
+  async function loadModeration() {
+    const st = $("#propStatusFilter").value;
+    const data = await apiGet(`/api/moderation?status=${encodeURIComponent(st)}`);
+
+    const props = data.proposals || [];
+    $("#proposalsList").innerHTML = props.length
+      ? props
+          .map((p) => `
+            <div class="mod-item">
+              <div class="bar-meta">
+                <strong>#${p.id} · ${esc(p.game_nick || p.username || p.from_id)}</strong>
+                <span class="pill ${p.status === "pending" ? "warn" : p.status === "rejected" ? "bad" : "ok"}">${esc(ruStatus(p.status))}</span>
+              </div>
+              <div class="small">${esc(p.text || "(без текста)")}</div>
+              <div class="bar-meta">
+                <span class="muted mono small">${esc((p.sent_at || "").slice(0, 16))}</span>
+                <div class="mod-actions">
+                  ${p.status !== "approved" ? `<button class="btn-subtle small-ctrl btn-prop-st" data-id="${p.id}" data-st="approved">Одобрить</button>` : ""}
+                  ${p.status !== "rejected" ? `<button class="btn-danger small-ctrl btn-prop-st" data-id="${p.id}" data-st="rejected">Отклонить</button>` : ""}
+                </div>
+              </div>
+            </div>`)
+          .join("")
+      : `<div class="muted small">Предложений с таким статусом нет.</div>`;
+
+    $$(".btn-prop-st").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await apiPost(`/api/admin/proposals/${btn.dataset.id}/status`, { status: btn.dataset.st });
+          toast(`Предложка #${btn.dataset.id} → ${ruStatus(btn.dataset.st)}`);
+          loadModeration();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+
+    const confs = data.conflicts || [];
+    $("#conflictsMeta").textContent = `${confs.filter((c) => c.status === "pending").length} ожидают`;
+    $("#conflictsList").innerHTML = confs.length
+      ? confs
+          .map((c) => `
+            <div class="mod-item">
+              <div class="bar-meta">
+                <strong>#${c.id} · ${esc(c.game_nick || c.username || c.user_id)}</strong>
+                <span class="pill ${c.status === "pending" ? "warn" : "ok"}">${esc(ruStatus(c.status))}</span>
+              </div>
+              <div class="small mono">${esc(ruClan(c.old_clan))} → ${esc(ruClan(c.new_clan))}</div>
+              <div class="bar-meta">
+                <span class="muted mono small">${esc((c.created_at || "").slice(0, 16))}</span>
+                ${c.status === "pending" ? `<button class="btn-subtle small-ctrl btn-conf-res" data-id="${c.id}">Закрыть</button>` : `<span class="muted small">${esc(ruResolution(c.resolution))}</span>`}
+              </div>
+            </div>`)
+          .join("")
+      : `<div class="muted small">Конфликтов входа нет.</div>`;
+
+    $$(".btn-conf-res").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await apiPost(`/api/admin/conflicts/${btn.dataset.id}/resolve`, { resolution: "resolved_web" });
+          toast(`Конфликт #${btn.dataset.id} закрыт`);
+          loadModeration();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+
+    $("#adminLogBox").textContent = (data.admin_log || []).join("\n") || "Лог админ-действий пока пуст.";
+  }
+
+  // ─── 8. ЧАТЫ БОТА И ГАЛЕРЕЯ МЕДИА ────────────────────────────────────────
+  function stopChatPoll() {
+    if (state.chatPollTimer) {
+      clearInterval(state.chatPollTimer);
+      state.chatPollTimer = null;
+    }
+  }
+
+  function openLightbox(url, caption) {
+    $("#lightboxImg").src = url;
+    $("#lightboxCaption").textContent = caption || "";
+    $("#lightbox").hidden = false;
+  }
+
+  function closeLightbox() {
+    $("#lightbox").hidden = true;
+    $("#lightboxImg").src = "";
+  }
+
+  async function loadChatsTab() {
+    if (state.chatMode === "gallery") {
+      $("#chatDialogsView").hidden = true;
+      $("#chatGalleryView").hidden = false;
+      stopChatPoll();
+      await loadChatGallery();
+      return;
+    }
+    $("#chatDialogsView").hidden = false;
+    $("#chatGalleryView").hidden = true;
+    await loadChatDialogs();
+    if (state.activeChatUid) {
+      await loadChatMessages(state.activeChatUid, false);
+    }
+    stopChatPoll();
+    state.chatPollTimer = setInterval(() => {
+      if (state.tab === "chats" && state.chatMode === "dialogs" && !document.hidden) {
+        loadChatDialogs();
+        if (state.activeChatUid) loadChatMessages(state.activeChatUid, false);
+      }
+    }, 5000);
+  }
+
+  async function loadChatDialogs() {
+    const qs = new URLSearchParams({
+      q: $("#chatSearch").value.trim(),
+      media_only: $("#chatMediaOnly").checked ? "1" : "0",
+    });
+    const data = await apiGet(`/api/chats?${qs}`);
+    if (data.storage) {
+      $("#chatStorageBadge").textContent = `Медиа: ${data.storage.used_mb} / ${data.storage.limit_mb} МБ (${data.storage.file_count} шт · TTL ${data.storage.ttl_days}д)`;
+    }
+
+    const dialogs = data.dialogs || [];
+    const contacts = data.contacts || [];
+    const parts = [];
+
+    if (dialogs.length) {
+      parts.push(`<div class="chat-list-sep">Активные переписки (${dialogs.length})</div>`);
+      dialogs.forEach((d) => {
+        const active = state.activeChatUid === d.user_id ? "active" : "";
+        parts.push(`
+          <button type="button" class="chat-peer-row ${active}" data-uid="${d.user_id}">
+            <div class="bar-meta">
+              <strong>${esc(d.nick)}</strong>
+              <span class="muted mono small">${esc((d.last_time || "").slice(11, 16))}</span>
+            </div>
+            <div class="muted small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+              ${d.last_direction === "admin_web" ? "Вы: " : d.last_direction === "out" ? "Бот: " : ""}${esc(d.last_text || "—")}
+            </div>
+            <div class="bar-meta small muted mono">
+              <span>${esc(d.clan_label)}</span>
+              <span>${d.msg_count} сообщ.${d.media_count ? ` · 🖼 ${d.media_count}` : ""}</span>
+            </div>
+          </button>`);
+      });
+    } else {
+      parts.push(`<div class="muted small" style="padding:10px">История переписок пока пуста — появятся новые ЛС боту, или выбери любого игрока ниже, чтобы написать от лица бота.</div>`);
+    }
+
+    if (contacts.length) {
+      parts.push(`<div class="chat-list-sep">Написать игроку из клана</div>`);
+      contacts.forEach((c) => {
+        const active = state.activeChatUid === c.user_id ? "active" : "";
+        parts.push(`
+          <button type="button" class="chat-peer-row ${active}" data-uid="${c.user_id}">
+            <div class="bar-meta">
+              <strong>${esc(c.nick)}</strong>
+              <span class="mono small muted">${fmtNum(c.trophies)} 🏆</span>
+            </div>
+            <div class="muted mono small">${c.username ? "@" + esc(c.username) : "ID " + c.user_id} · ${esc(c.clan_label)}</div>
+          </button>`);
+      });
+    }
+
+    $("#chatDialogsList").innerHTML = parts.join("");
+    $$("#chatDialogsList .chat-peer-row").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeChatUid = Number(btn.dataset.uid);
+        $$("#chatDialogsList .chat-peer-row").forEach((b) => b.classList.toggle("active", b === btn));
+        loadChatMessages(state.activeChatUid, true);
+      });
+    });
+  }
+
+  async function loadChatMessages(uid, scrollToBottom = true) {
+    const qs = new URLSearchParams({
+      limit: "150",
+      media_only: $("#chatMediaOnly").checked ? "1" : "0",
+    });
+    const data = await apiGet(`/api/chats/${uid}?${qs}`);
+    const p = data.peer;
+    $("#chatPeerName").textContent = p.nick;
+    $("#chatPeerSub").textContent = `${p.username ? "@" + p.username + " · " : ""}ID ${p.user_id} · ${p.clan_label}${p.player_tag ? " · " + p.player_tag : ""}`;
+    const profBtn = $("#btnOpenPeerProfile");
+    profBtn.hidden = false;
+    profBtn.onclick = () => openMemberDrawer(p.user_id);
+    $("#chatSendForm").hidden = false;
+
+    const msgs = data.messages || [];
+    const box = $("#chatMessagesBox");
+    box.innerHTML = msgs.length
+      ? msgs
+          .map((m) => {
+            const roleTag = m.direction === "admin_web" ? "Вы (от бота)" : m.direction === "out" ? "Бот" : p.nick;
+            const isImg = m.media_url && ((m.media_mime || "").startsWith("image/") || /\.(jpg|jpeg|png|webp|gif)$/i.test(m.media_url));
+            const mediaHtml = m.media_url
+              ? isImg
+                ? `<img class="msg-img" src="${esc(m.media_url)}" alt="Фото" data-cap="${esc(roleTag + " · " + (m.created_at || "") + (m.text ? " — " + m.text : ""))}" />`
+                : `<a class="pill" href="${esc(m.media_url)}" target="_blank" rel="noopener">📎 Скачать вложение (${esc(m.msg_type)})</a>`
+              : "";
+            return `
+              <div class="msg-bubble ${esc(m.direction)}">
+                <div class="msg-meta">
+                  <span>${esc(roleTag)}</span>
+                  <span class="mono">${esc((m.created_at || "").slice(5, 16))}</span>
+                </div>
+                ${mediaHtml}
+                ${m.text ? `<div style="white-space:pre-wrap">${esc(m.text)}</div>` : ""}
+              </div>`;
+          })
+          .join("")
+      : `<div class="muted small" style="margin:auto">Переписка с этим игроком пока пуста. Напиши сообщение ниже — бот отправит его в ЛС!</div>`;
+
+    $$("#chatMessagesBox .msg-img").forEach((img) => {
+      img.addEventListener("click", () => openLightbox(img.src, img.dataset.cap));
+    });
+
+    if (scrollToBottom) box.scrollTop = box.scrollHeight;
+  }
+
+  async function loadChatGallery() {
+    const data = await apiGet("/api/chats/gallery?limit=100");
+    const items = data.items || [];
+    $("#galleryCount").textContent = `${items.length} файлов`;
+    $("#chatGalleryGrid").innerHTML = items.length
+      ? items
+          .map((it) => `
+            <div class="gallery-card" data-url="${esc(it.media_url)}" data-cap="${esc(it.nick + " · " + (it.created_at || "") + (it.text ? " — " + it.text : ""))}">
+              <img src="${esc(it.media_url)}" loading="lazy" alt="Медиа" />
+              <div class="gallery-meta">
+                <strong class="small">${esc(it.nick)}</strong>
+                <span class="muted mono small">${esc((it.created_at || "").slice(5, 16))}</span>
+                ${it.text ? `<span class="muted small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.text)}</span>` : ""}
+              </div>
+            </div>`)
+          .join("")
+      : `<div class="muted small">Сохранённых картинок пока нет — как только игроки пришлют боту фото или ты отправишь картинку из панели, они сразу появятся здесь.</div>`;
+
+    $$("#chatGalleryGrid .gallery-card").forEach((card) => {
+      card.addEventListener("click", () => openLightbox(card.dataset.url, card.dataset.cap));
+    });
+  }
+
+  // ─── 9. ЛОГИ И СИСТЕМА ───────────────────────────────────────────────────
+  async function loadLogsAndSystem() {
+    const [sys, srcData] = await Promise.all([apiGet("/api/system"), apiGet("/api/logs/sources")]);
+    $("#sysFreshness").textContent = `Последний бой: ${sys.freshness.last_battle} · Обновление профиля: ${sys.freshness.last_member_update}`;
+
+    $("#sysDbsGrid").innerHTML = (sys.databases || [])
+      .map((db) => {
+        const tbls = Object.entries(db.tables || {})
+          .map(([k, v]) => `<div class="bar-meta small"><span class="muted">${esc(k)}</span><span class="mono">${fmtNum(v)}</span></div>`)
+          .join("");
+        return `
+          <div class="db-card">
+            <div class="bar-meta">
+              <strong class="mono">${esc(db.name)}</strong>
+              <span class="pill ${db.exists ? "ok" : "bad"}">${db.exists ? `${db.size_kb} KB` : "нет"}</span>
+            </div>
+            <div class="muted mono small">WAL: ${db.wal_kb} KB · ${esc(db.updated_at)}</div>
+            <div class="stack-sm" style="margin-top:4px">${tbls || '<span class="muted small">Нет таблиц</span>'}</div>
+          </div>`;
+      })
+      .join("");
+
+    const sel = $("#logSource");
+    const cur = sel.value || "bot_events";
+    sel.innerHTML = (srcData.sources || [])
+      .map((s) => `<option value="${esc(s.key)}">${esc(s.name)} (${Math.round(s.size_bytes / 1024)} KB)</option>`)
+      .join("");
+    if (sel.querySelector(`option[value="${CSS.escape(cur)}"]`)) sel.value = cur;
+
+    await fetchLogsTail();
+    if ($("#logLive").checked) startLogStream();
+  }
+
+  async function fetchLogsTail() {
+    const qs = new URLSearchParams({
+      source: $("#logSource").value || "bot_events",
+      level: $("#logLevel").value,
+      q: $("#logFilter").value.trim(),
+      limit: "250",
+    });
+    const data = await apiGet(`/api/logs?${qs}`);
+    state.logLines = data.lines || [];
+    renderLogBox();
+  }
+
+  function renderLogBox() {
+    const box = $("#liveLogBox");
+    box.textContent = state.logLines.length ? state.logLines.join("\n") : "Нет строк по текущему фильтру.";
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function startLogStream() {
+    stopLogStream();
+    const src = $("#logSource").value || "bot_events";
+    const es = new EventSource(`/api/logs/stream?source=${encodeURIComponent(src)}`);
+    es.addEventListener("log", (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        const lvl = $("#logLevel").value.toUpperCase();
+        const q = $("#logFilter").value.trim().toLowerCase();
+        (payload.lines || []).forEach((ln) => {
+          if (lvl && !ln.toUpperCase().includes(lvl)) return;
+          if (q && !ln.toLowerCase().includes(q)) return;
+          state.logLines.push(ln);
+        });
+        if (state.logLines.length > 600) state.logLines = state.logLines.slice(-600);
+        renderLogBox();
+      } catch (_) {}
+    });
+    state.logEventSource = es;
+  }
+
+  function stopLogStream() {
+    if (state.logEventSource) {
+      state.logEventSource.close();
+      state.logEventSource = null;
+    }
+  }
+
+  // ─── DRAWER (плавный Material 3 Side Sheet) ───────────────────────────────
+  function openDrawer(title, sub, bodyHtml) {
+    $("#drawerTitle").textContent = title;
+    $("#drawerSub").textContent = sub;
+    $("#drawerBody").innerHTML = bodyHtml;
+    const bd = $("#drawerBackdrop");
+    const dr = $("#detailDrawer");
+    bd.hidden = false;
+    dr.hidden = false;
+    requestAnimationFrame(() => {
+      bd.classList.add("open");
+      dr.classList.add("open");
+    });
+  }
+
+  function closeDrawer() {
+    const bd = $("#drawerBackdrop");
+    const dr = $("#detailDrawer");
+    bd.classList.remove("open");
+    dr.classList.remove("open");
+    clearTimeout(closeDrawer._t);
+    closeDrawer._t = setTimeout(() => {
+      bd.hidden = true;
+      dr.hidden = true;
+    }, 310);
+  }
+
+  // ─── ИНИЦИАЛИЗАЦИЯ СОБЫТИЙ ───────────────────────────────────────────────
+  function debounce(fn, ms = 250) {
+    let t;
+    return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    initPalette();
+
+    $$(".nav-item").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+    $("#btnRefresh").addEventListener("click", loadActiveTab);
+    $("#btnSyncNow").addEventListener("click", async () => {
+      const btn = $("#btnSyncNow");
+      btn.disabled = true;
+      btn.textContent = "⏳ Синк...";
+      try {
+        const r = await apiPost("/api/admin/sync/trigger");
+        toast(`Синк завершён: новых боёв ${r.saved_battles}`);
+        loadActiveTab();
+      } catch (err) {
+        toast(`Синк не удался: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "↻ Синк активных";
+      }
+    });
+
+    $("#drawerClose").addEventListener("click", closeDrawer);
+    $("#drawerBackdrop").addEventListener("click", closeDrawer);
+
+    // ─── Быстрый поиск Ctrl+K ────────────────────────────────────────
+    function openCmd() {
+      const bd = $("#cmdBackdrop");
+      const m = $("#cmdModal");
+      bd.hidden = false;
+      m.hidden = false;
+      requestAnimationFrame(() => { bd.classList.add("open"); m.classList.add("open"); $("#cmdInput").focus(); $("#cmdInput").select(); });
+    }
+    function closeCmd() {
+      const bd = $("#cmdBackdrop");
+      const m = $("#cmdModal");
+      bd.classList.remove("open");
+      m.classList.remove("open");
+      setTimeout(() => { bd.hidden = true; m.hidden = true; }, 220);
+    }
+    $("#btnQuickSearch").addEventListener("click", openCmd);
+    $("#cmdBackdrop").addEventListener("click", closeCmd);
+    $("#cmdInput").addEventListener("input", debounce(async (e) => {
+      const q = e.target.value.trim();
+      if (!q) {
+        $("#cmdResults").innerHTML = `<div class="muted small" style="padding:12px">Начни вводить ник, тег или ID...</div>`;
+        return;
+      }
+      try {
+        const res = await apiGet(`/api/members?q=${encodeURIComponent(q)}&per_page=10`);
+        $("#cmdResults").innerHTML = (res.items || []).length
+          ? res.items.map((m) => `
+              <button type="button" class="cmd-row" data-uid="${m.user_id}">
+                <div>
+                  <strong>${esc(m.game_nick || m.first_name || "Без ника")}</strong>
+                  <span class="muted mono small"> ${esc(m.player_tag || "")} · ${esc(m.clan_label)}</span>
+                </div>
+                <span class="mono pos">${fmtNum(m.trophies)} 🏆</span>
+              </button>`).join("")
+          : `<div class="muted small" style="padding:12px">Никого не найдено.</div>`;
+        $$("#cmdResults .cmd-row").forEach((btn) => {
+          btn.addEventListener("click", () => { closeCmd(); openMemberDrawer(Number(btn.dataset.uid)); });
+        });
+      } catch (_) {}
+    }, 180));
+
+    // ─── Автообновление 30с ──────────────────────────────────────────
+    let autoTimer = null;
+    $("#autoRefreshToggle").addEventListener("change", (e) => {
+      clearInterval(autoTimer);
+      autoTimer = e.target.checked ? setInterval(() => { if (!document.hidden && state.tab !== "logs") loadActiveTab(); }, 30000) : null;
+      toast(e.target.checked ? "Автообновление каждые 30с включено" : "Автообновление выключено");
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        $("#cmdModal").hidden ? openCmd() : closeCmd();
+      } else if (e.key === "Escape") {
+        if (!$("#cmdModal").hidden) closeCmd();
+        else closeDrawer();
+      }
+    });
+
+    const reloadMem = debounce(() => { state.memPage = 1; loadMembers(); }, 250);
+    $("#memSearch").addEventListener("input", reloadMem);
+    ["#memClan", "#memRole", "#memReg", "#memSort"].forEach((id) =>
+      $(id).addEventListener("change", () => { state.memPage = 1; loadMembers(); })
+    );
+
+    const reloadBat = debounce(() => { state.batPage = 1; loadBattles(); }, 250);
+    $("#batSearch").addEventListener("input", reloadBat);
+    ["#batDays", "#batMode", "#batResult", "#batStar"].forEach((id) =>
+      $(id).addEventListener("change", () => { state.batPage = 1; loadBattles(); })
+    );
+
+    $("#propStatusFilter").addEventListener("change", loadModeration);
+
+    // ─── Чаты бота ──────────────────────────────────────────────────
+    $("#btnChatModeDialogs").addEventListener("click", () => {
+      state.chatMode = "dialogs";
+      $("#btnChatModeDialogs").classList.add("active");
+      $("#btnChatModeGallery").classList.remove("active");
+      loadChatsTab();
+    });
+    $("#btnChatModeGallery").addEventListener("click", () => {
+      state.chatMode = "gallery";
+      $("#btnChatModeGallery").classList.add("active");
+      $("#btnChatModeDialogs").classList.remove("active");
+      loadChatsTab();
+    });
+    $("#chatSearch").addEventListener("input", debounce(loadChatDialogs, 200));
+    $("#chatMediaOnly").addEventListener("change", () => {
+      loadChatDialogs();
+      if (state.activeChatUid) loadChatMessages(state.activeChatUid, true);
+    });
+    $("#chatPhotoInput").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      const badge = $("#chatAttachName");
+      if (f) { badge.textContent = `🖼 ${f.name.slice(0, 18)}`; badge.hidden = false; }
+      else { badge.hidden = true; }
+    });
+    $("#chatSendForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.activeChatUid) return;
+      const text = $("#chatTextInput").value.trim();
+      const fileInput = $("#chatPhotoInput");
+      const file = fileInput.files && fileInput.files[0];
+      if (!text && !file) return;
+
+      const btn = $("#chatSendBtn");
+      btn.disabled = true;
+      btn.textContent = "⏳";
+      try {
+        let resp;
+        if (file) {
+          const fd = new FormData();
+          fd.append("text", text);
+          fd.append("photo", file);
+          resp = await fetch(`/api/chats/${state.activeChatUid}/send`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-Requested-With": "fetch" },
+            body: fd,
+          });
+        } else {
+          resp = await fetch(`/api/chats/${state.activeChatUid}/send`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+            body: JSON.stringify({ text }),
+          });
+        }
+        const js = await resp.json().catch(() => ({}));
+        if (!resp.ok || js.ok === false) throw new Error(js.error || `HTTP ${resp.status}`);
+        $("#chatTextInput").value = "";
+        fileInput.value = "";
+        $("#chatAttachName").hidden = true;
+        toast("Отправлено от лица бота");
+        await loadChatMessages(state.activeChatUid, true);
+        loadChatDialogs();
+      } catch (err) {
+        toast(`Ошибка отправки: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Отправить";
+      }
+    });
+    $("#lightboxClose").addEventListener("click", closeLightbox);
+    $("#lightbox").addEventListener("click", (e) => { if (e.target === $("#lightbox")) closeLightbox(); });
+
+    $("#logSource").addEventListener("change", () => { fetchLogsTail(); if ($("#logLive").checked) startLogStream(); });
+    $("#logLevel").addEventListener("change", fetchLogsTail);
+    $("#logFilter").addEventListener("input", debounce(fetchLogsTail, 250));
+    $("#logLive").addEventListener("change", (e) => (e.target.checked ? startLogStream() : stopLogStream()));
+    $("#logClear").addEventListener("click", () => { state.logLines = []; renderLogBox(); });
+
+    window.addEventListener("resize", debounce(() => {
+      VGSMaterialYou.updateNavIndicator();
+      if (state.overviewCache && state.tab === "overview") renderOverviewCharts(state.overviewCache);
+    }, 150));
+
+    requestAnimationFrame(() => VGSMaterialYou.updateNavIndicator());
+    loadActiveTab();
+  });
+})();

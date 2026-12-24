@@ -53,6 +53,10 @@ async def appoint_start(message: Message, state: FSMContext):
 @router.callback_query(F.data.startswith("mod_action:"))
 async def process_mod_action_choice(call: CallbackQuery, state: FSMContext):
     """Вызывается после выбора режима. При изменении выгружает ростер текущих админов."""
+    admin = await get_member(call.from_user.id)
+    if not admin or not can_appoint_admins(admin):
+        await call.answer("⛔ Нет прав.", show_alert=True)
+        return
     action = call.data.split(":")[1]
 
     kb_back = InlineKeyboardMarkup(inline_keyboard=[
@@ -123,7 +127,12 @@ async def process_mod_action_choice(call: CallbackQuery, state: FSMContext):
 
 @router.message(AdminStates.waiting_appoint_user)
 async def appoint_receive_user(message: Message, state: FSMContext, bot: Bot):
-    text = message.text.strip()
+    admin = await get_member(message.from_user.id)
+    if not admin or not can_appoint_admins(admin):
+        await state.clear()
+        await message.answer("⛔ У тебя нет прав для назначения модерации.")
+        return
+    text = (message.text or "").strip()
     if text in ("/cancel", "/back"):
         await state.clear()
         member = await get_member(message.from_user.id)
@@ -194,6 +203,10 @@ async def appoint_receive_user(message: Message, state: FSMContext, bot: Bot):
 @router.callback_query(F.data.startswith("manual_roles:"))
 async def manual_roles_cb(call: CallbackQuery):
     """Открывает стандартную клавиатуру со всеми доступными ролями."""
+    admin = await get_member(call.from_user.id)
+    if not admin or not can_appoint_admins(admin):
+        await call.answer("⛔ Нет прав.", show_alert=True)
+        return
     target_id = int(call.data.split(":")[1])
     await call.message.edit_reply_markup(reply_markup=appoint_role_keyboard(target_id))
     await call.answer()
@@ -239,10 +252,10 @@ async def appoint_role_cb(call: CallbackQuery, bot: Bot):
             action_type = "📉 ПОНИЗИТЬ"
 
     confirm_text = (
-        f"❓ <b>Подтверждение изменения прав</b>\n\n" 
-        f"Вы действительно хотите {action_type} игрока <b>nick</b>?\n" 
-        f"🔹 <b>Текущий статус:</b> {old_label}\n" 
-        f"🔸 <b>Новый статус:</b> <b>{new_label}</b>\n\n" 
+        f"❓ <b>Подтверждение изменения прав</b>\n\n"
+        f"Вы действительно хотите {action_type} игрока <b>{nick}</b>?\n"
+        f"🔹 <b>Текущий статус:</b> {old_label}\n"
+        f"🔸 <b>Новый статус:</b> <b>{new_label}</b>\n\n"
         f"Выберите дальнейшее действие 👇"
     )
 
@@ -261,6 +274,10 @@ async def appoint_role_cb(call: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data.startswith("cf_role:"))
 async def execute_role_confirm_cb(call: CallbackQuery, bot: Bot):
+    admin = await get_member(call.from_user.id)
+    if not admin or not can_appoint_admins(admin):
+        await call.answer("⛔ Нет прав.", show_alert=True)
+        return
     parts = call.data.split(":")
     target_id = int(parts[1])
     new_role = parts[2]
@@ -372,6 +389,10 @@ async def appoint_cancel(call: CallbackQuery):
 # Используй тот router, который объявлен в этом файле (например, router = Router())
 @router.message(F.text == "🔄 Проверить юзернеймы")
 async def cmd_check_usernames(message: Message, bot):
+    admin = await get_member(message.from_user.id)
+    if not admin or not can_appoint_admins(admin):
+        await message.answer("⛔ У тебя нет прав для запуска проверки юзернеймов.")
+        return
     await message.answer("🔄 Запускаю ручную проверку юзернеймов...")
 
     # Вызываем ту же функцию, что и в планировщике

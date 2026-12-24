@@ -32,10 +32,12 @@
 | Автосинхронизация ростеров, кубков и уходов из клана | `utils/roster_sync.py`, `utils/clan_account_service.py`, `utils/composition_departure_monitor.py` |
 | Старт, меню, регистрация, смена ника, предложки, конфликты кланов, события чатов | `handlers/start.py`, `registration.py`, `change_name.py`, `proposals.py`, `clan_conflicts.py`, `chat_events.py`, `clan_list.py` |
 | Команды статистики (`/profileBS`, `/ProfileBSOther`, `/ClanTopPush`, `/inactive`) | `Commands/trophies_game.py`, `Commands/clan_stats.py`, `Commands/inactive.py` |
-| Сезонный пуш (`/EventStarted`, `/MinTop`, `/PushReport`, `/start_season`, `/check_season`) | `push_system/handlers.py`, `services.py`, `control.py` |
-| Админка (меню, модерация, `/whoisntRegistr`, твинки, объявления, системные) | `handlers/admin_features/panel.py`, `moderation.py`, `clan_management.py`, `twinks.py`, `announcements.py`, `system.py`, `membership.py` |
+| Сезонный пуш (`/EventStarted`, `/MinTop`, `/PushReport`, `/start_season`, `/check_season`) | `push_system/handlers.py` (фасад) → `common.py`, `goal_handlers.py`, `admin_handlers.py`, `report_handlers.py`, `services.py`, `control.py` |
+| Админка (меню, модерация, `/whoisntRegistr`, твинки, объявления, системные) | `handlers/admin_features/panel.py`, `moderation.py`, `clan_management.py` (→ `clan_roster_edit.py`, `unregistered.py`), `twinks.py`, `announcements.py`, `system.py`, `membership.py` |
 | Турниры (создание, регистрация, сетка, PNG-рендер, результаты, БД) | `handlers/admin_features/tournament_*.py`, `bracket.py`, `bracket_image.py` |
-| Составы, замы, скримы, MMR, LFT-биржа, watchdog | `league/handlers.py`, `competitive.py`, `league_db.py`, `scrims.py`, `scrim_results.py`, `search.py`, `watchdog.py` |
+| Составы, замы, скримы, MMR, LFT-биржа, watchdog | `league/handlers.py`, `competitive.py`, `league_db.py` (фасад над `league/db/{base,rosters,scrims,lft}.py`), `scrims.py`, `scrim_results.py`, `search.py`, `watchdog.py` |
+| События чатов, архив ушедших (`old_memb.db`) и чистка призраков | `handlers/chat_events.py`, `handlers/chat_archive.py` |
+| Веб-дашборд мониторинга и базовых админ-действий | `dashboard/{server.py,config.py,auth.py,db_readers.py,admin_actions.py,logs_stream.py}` + `dashboard/static/`, `run_dashboard.bat` |
 | Деплой, бэкапы, консольная работа с БД | `update.sh`, `deploy_server.bat`, `backup_manager.py`, `db_manager_launcher.py` |
 
 ---
@@ -91,15 +93,9 @@
 
 ## 4. Известные баги и технические долги (учитывай при правках)
 
-- `push_system/handlers.py`: вызывается `admin_push_keyboard()` без импорта → `NameError` в 4 ветках (отмена/сохранение минималок, возврат).
-- `handlers/admin_features/system.py`: `/SetupBotVigarikThreads` падает на `message.answer(report, report_type="HTML")` (опечатка вместо `parse_mode`), но перекрывается хендлером из `main.py`.
-- `handlers/admin_features/moderation.py` и `panel.py`: в `run_username_check` и кнопке `🔄 Проверить юзернеймы` нет повторной проверки прав; в `appoint_receive_user` не перепроверяется `can_appoint_admins`. Права хранятся в двух местах (`vigarik.db` + `admins.txt`).
-- `handlers/proposals.py`: callback `proposal:back` без обработчика.
-- `main.py`: нет graceful shutdown (`@dp.shutdown`, остановки `scheduler` и отмены `asyncio.Task`).
-- `requirements.txt`: отсутствует `aiohttp`; `Pillow` не ставится `.bat`-скриптами (при этом `update.sh` проверяет 5 критичных пакетов).
-- `update.sh`: делает `git reset --hard origin/master` при живом боте и не бэкапит `*.db` (`-wal`/`-shm`).
+- ~~`push_system/handlers.py` (`NameError` на `admin_push_keyboard`), `system.py` (`report_type`), пропущенные проверки прав в `moderation.py`/`system.py`/`proposals.py`, `proposal:back`, `graceful shutdown` в `main.py`, `aiohttp` в `requirements.txt` и бэкапы `*.db` в `update.sh`~~ — **исправлено**.
+- Права администрации по-прежнему хранятся в двух местах (`vigarik.db` + `admins.txt`).
 - `push_to_git.bat`: использует `git add -A` — проверяй `git status` перед пушем.
-- Дублирование `OWNER_IDS`: заданы в `config.py`, локально в `push_system`/`chat_events` и жёстко (`7899153362`) в `main.py`/`registration.py`.
 - Мёртвый код: `utils/push_limiter.py`, `BotResponseLoggingMiddleware`, `is_dm_muted`, `choose_clan_keyboard`; кнопки `✏️ Изменить текущий ник` и `📊 Списки участников кланов` не выводятся ни одной клавиатурой.
 
 ---

@@ -276,11 +276,30 @@ async def cb_reject_proposal(call: CallbackQuery, bot: Bot):
         pass
 
 
+@router.callback_query(F.data == "proposal:back")
+async def cb_proposal_back(call: CallbackQuery):
+    member = await get_member(call.from_user.id)
+    try:
+        await call.message.delete()
+    except Exception:
+        try:
+            await call.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+    if member and member.get("role") != "member":
+        await call.message.answer(
+            "🔙 Возврат в панель управления.",
+            reply_markup=admin_panel_keyboard(member.get("role", "member"), user_id=call.from_user.id),
+        )
+    await call.answer()
+
+
 @router.callback_query(lambda c: c.data and c.data.startswith("proposal:reply:"))
 async def cb_reply_proposal_start(call: CallbackQuery, state: FSMContext):
     member = await get_member(call.from_user.id)
     if not member or not can_read_proposals(member):
         await call.answer("⛔ Нет прав.", show_alert=True)
+        return
     # ─── Продолжение функции cb_reply_proposal_start ───
     parts = call.data.split(":")
     proposal_id = int(parts[2])

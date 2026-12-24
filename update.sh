@@ -112,6 +112,7 @@ from importlib import metadata
 # имя пакета в requirements -> модуль для импорта
 MODULES = {
     "aiogram": "aiogram",
+    "aiohttp": "aiohttp",
     "aiosqlite": "aiosqlite",
     "pydantic": "pydantic",
     "apscheduler": "apscheduler",
@@ -180,9 +181,21 @@ if missing_critical:
 print("\n✅ Все библиотеки из requirements.txt установлены и импортируются.")
 PY
 
-echo "[5/5] Перезапуск бота..."
+echo "[5/5] Бэкап БД и перезапуск бота..."
 screen -S "$SCREEN_NAME" -X quit 2>/dev/null || true
-sleep 1
+sleep 2
+
+DB_BACKUP_STAMP="$(date +%Y%m%d_%H%M%S)"
+DB_BACKUP_DIR="backups/deploy_${DB_BACKUP_STAMP}"
+mkdir -p "$DB_BACKUP_DIR"
+for db_file in vigarik.db vigarik.db-wal vigarik.db-shm player_stats.db player_stats.db-wal player_stats.db-shm game_clans.db league/league.db league/league.db-wal league/league.db-shm chat_history.db chat_history.db-wal chat_history.db-shm old_memb.db old_memb.db-wal old_memb.db-shm; do
+    if [ -f "$db_file" ]; then
+        cp -a "$db_file" "$DB_BACKUP_DIR/$(basename "$db_file")"
+    fi
+done
+# Оставляем последние 5 деплой-бэкапов БД
+ls -1dt backups/deploy_* 2>/dev/null | tail -n +6 | xargs -r rm -rf
+
 screen -dmS "$SCREEN_NAME" "$PY" main.py
 sleep 3
 

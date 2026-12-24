@@ -6,13 +6,17 @@
 (текст, команды, фото/видео/стикеры/голосовые и т.д.), а также нажатия инлайн-кнопок.
 """
 
+import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
+from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
+from aiogram.methods import SendMessage, SendPhoto, TelegramMethod
 from aiogram.types import Message, CallbackQuery, TelegramObject
 
 from utils.admin_logger import log_user_chat
+from utils.chat_history import record_incoming_message, save_chat_message
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +95,9 @@ class ChatLoggingMiddleware(BaseMiddleware):
             else:
                 message_text = _describe_non_text(event)
 
+            # Сохраняем входящее сообщение и медиа (фото/стикеры/файлы) в chat_history.db + chat_media/
+            asyncio.create_task(self._safe_record_incoming(event))
+
             await log_user_chat(
                 bot=event.bot,
                 user_id=user.id,
@@ -111,6 +118,8 @@ class ChatLoggingMiddleware(BaseMiddleware):
             if msg is None or getattr(msg.chat, "type", None) != "private":
                 return
 
+            asyncio.create_task(self._safe_record_callback(user, str(event.data or "")))
+
             await log_user_chat(
                 bot=event.bot,
                 user_id=user.id,
@@ -120,6 +129,60 @@ class ChatLoggingMiddleware(BaseMiddleware):
                 is_bot_reply=False,
             )
             return
+
+    async def _safe_record_incoming(self, event: Message) -> None:
+        try:
+            await record_incoming_message(event)
+        except Exception as exc:
+            logger.warning("[ChatLoggingMiddleware] Ошибка сохранения входящего ЛС: %s", exc)
+
+    async def _safe_record_callback(self, user, cb_data: str) -> None:
+        try:
+            await save_chat_message(
+                user_id=user.id,
+                direction="in",
+                text=f"🔘 {cb_data}",
+                msg_type="callback",
+                username=user.username or "",
+                first_name=user.first_name or "",
+            )
+        except Exception as exc:
+            logger.warning("[ChatLoggingMiddleware] Ошибка сохранения callback: %s", exc)
+
+
+class BotOutgoingSessionMiddleware(BaseRequestMiddleware):
+    """Перехватывает все исходящие SendMessage и SendPhoto бота в ЛС (chat_id > 0)
+    и сохраняет их в chat_history.db, чтобы в дашборде был полный диалог."""
+
+    async def __call__(
+        self,
+        make_request: NextRequestMiddlewareType[Any],
+        bot,
+        method: TelegramMethod[Any],
+    ) -> Any:
+        result = await make_request(bot, method)
+        try:
+            if isinstance(method, (SendMessage, SendPhoto)):
+                raw_chat_id = method.chat_id
+                chat_id = int(raw_chat_id) if isinstance(raw_chat_id, (int, str)) and str(raw_chat_id).lstrip("-").isdigit() else 0
+                if chat_id > 0:
+                    if isinstance(method, SendMessage):
+                        text = str(method.text or "")
+                        msg_type = "text"
+                    else:
+                        text = str(method.caption or "[Фото от бота]")
+                        msg_type = "photo"
+                    asyncio.create_task(
+                        save_chat_message(
+                            user_id=chat_id,
+                            direction="out",
+                            text=text,
+                            msg_type=msg_type,
+                        )
+                    )
+        except Exception as exc:
+            logger.debug("[BotOutgoingSessionMiddleware] Ошибка логирования ответа бота: %s", exc)
+        return result
 
 
 class BotResponseLoggingMiddleware(BaseMiddleware):

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ViGarik Squad — вход в панель</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="login-page" data-palette="forest">
+  <div id="ambient-glow" aria-hidden="true"></div>
+  <main class="login-shell">
+    <section class="login-panel">
+      <div class="login-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+            <path d="M5 7L14 22L23 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M10.5 7L14 13L17.5 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.65"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="login-title">ViGarik Squad</h1>
+          <p class="login-sub">Панель мониторинга и управления сетью кланов</p>
+        </div>
+      </div>
+
+      <form id="loginForm" class="login-form" method="post" action="/login">
+        <label class="field-label" for="password">Пароль администратора</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          class="input-well"
+          placeholder="Введите пароль"
+          autocomplete="current-password"
+          autofocus
+          required
+        />
+        <div id="loginError" class="login-error" hidden>Неверный пароль. Попробуй ещё раз.</div>
+        <button type="submit" class="btn-primary login-submit">Войти в панель</button>
+      </form>
+
+      <div class="login-foot">
+        <div id="loginThemeBox" class="m3-theme-box full-w"></div>
+      </div>
+    </section>
+  </main>
+  <script src="/static/material_you.js"></script>
+  <script>
+    VGSMaterialYou.initRipple();
+    VGSMaterialYou.mountThemeControls(document.getElementById("loginThemeBox"));
+    if (new URLSearchParams(location.search).get("err")) {
+      document.getElementById("loginError").hidden = false;
+    }
+  </script>
+</body>
+</html>

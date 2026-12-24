@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ViGarik Squad — панель управления</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body data-palette="forest">
+  <div id="ambient-glow" aria-hidden="true"></div>
+  <div class="app-shell">
+    <!-- ЛЕВАЯ НАВИГАЦИОННАЯ ПАНЕЛЬ -->
+    <aside class="rail" aria-label="Навигация">
+      <div class="rail-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="20" height="20" fill="none">
+            <path d="M5 7L14 22L23 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M10.5 7L14 13L17.5 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.65"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">ViGarik Squad</div>
+          <div class="brand-sub mono">@VGStatsBot</div>
+        </div>
+      </div>
+
+      <nav class="rail-nav" id="mainNav">
+        <div id="navIndicator" class="nav-indicator" aria-hidden="true"></div>
+        <button class="nav-item active" data-tab="overview">
+          <span class="nav-ico">◈</span><span>Обзор</span>
+        </button>
+        <button class="nav-item" data-tab="members">
+          <span class="nav-ico">◉</span><span>Участники и твинки</span>
+        </button>
+        <button class="nav-item" data-tab="battles">
+          <span class="nav-ico">⚔</span><span>Бои и мета</span>
+        </button>
+        <button class="nav-item" data-tab="push">
+          <span class="nav-ico">▲</span><span>Сезонный пуш</span>
+        </button>
+        <button class="nav-item" data-tab="league">
+          <span class="nav-ico">❖</span><span>Составы, скримы, LFT</span>
+        </button>
+        <button class="nav-item" data-tab="tournaments">
+          <span class="nav-ico">🏆</span><span>Турниры</span>
+        </button>
+        <button class="nav-item" data-tab="moderation">
+          <span class="nav-ico">⚑</span><span>Модерация</span>
+          <span class="nav-badge" id="modBadge" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tab="chats">
+          <span class="nav-ico">✉</span><span>Чаты бота</span>
+        </button>
+        <button class="nav-item" data-tab="logs">
+          <span class="nav-ico">▸</span><span>Логи и система</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div id="railThemeBox" class="m3-theme-box"></div>
+        <form method="post" action="/logout">
+          <button type="submit" class="btn-ghost full-w">Выйти</button>
+        </form>
+      </div>
+    </aside>
+
+    <!-- ОСНОВНАЯ РАБОЧАЯ ОБЛАСТЬ -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="pageTitle" class="page-title">Обзор сети</h1>
+          <span id="pageMeta" class="muted mono small">Загрузка...</span>
+        </div>
+        <div class="topbar-actions">
+          <button id="btnQuickSearch" class="btn-subtle" title="Быстрый поиск игрока (Ctrl+K)">
+            ⌕ Поиск <span class="kbd">Ctrl+K</span>
+          </button>
+          <label class="check-well small-ctrl" title="Автоматически обновлять активный раздел каждые 30 секунд">
+            <input type="checkbox" id="autoRefreshToggle" /> Авто 30с
+          </label>
+          <button id="btnSyncNow" class="btn-subtle" title="Запустить сбор боёв активных игроков">
+            ↻ Синк активных
+          </button>
+          <button id="btnRefresh" class="btn-subtle">Обновить</button>
+        </div>
+      </header>
+
+      <main class="content" id="mainContent">
+        <!-- 1. ОБЗОР -->
+        <section class="tab-view active" id="tab-overview">
+          <div class="kpi-strip" id="overviewKpis"></div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Активность боёв за 14 дней</h2>
+                <span class="muted mono small" id="battlesChartMeta"></span>
+              </div>
+              <div class="chart-well">
+                <canvas id="chartDailyBattles" height="220"></canvas>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Распределение по кланам</h2>
+                <span class="muted mono small" id="clansChartMeta"></span>
+              </div>
+              <div class="chart-well donut-wrap">
+                <canvas id="chartClans" height="220"></canvas>
+                <div id="clansLegend" class="donut-legend"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Топ бравлеров (14д)</h2>
+                <span class="muted small">игры и винрейт</span>
+              </div>
+              <div id="overviewBrawlers" class="bar-list"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Прогресс сезонного пуша</h2>
+                <span class="muted small">Основа + Академия</span>
+              </div>
+              <div id="overviewPush" class="push-summary-box"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Последние события</h2>
+                <span class="muted small">предложки и конфликты</span>
+              </div>
+              <div id="overviewEvents" class="event-feed"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. УЧАСТНИКИ И ТВИНКИ -->
+        <section class="tab-view" id="tab-members">
+          <div class="toolbar">
+            <input id="memSearch" class="input-well grow" placeholder="Поиск: ник, @username, #TAG, TG ID..." />
+            <select id="memClan" class="select-well">
+              <option value="">Все кланы</option>
+              <option value="squad">ViGarik Squad</option>
+              <option value="academy">ViGarik Academy</option>
+              <option value="events">ViGarik Events</option>
+              <option value="none">Без клана</option>
+            </select>
+            <select id="memRole" class="select-well">
+              <option value="">Все роли</option>
+              <option value="president">Президент</option>
+              <option value="grand_vice">Гранд Вице</option>
+              <option value="vice">Вице</option>
+              <option value="veteran">Ветеран</option>
+              <option value="helper">Хелпер</option>
+              <option value="member">Участник</option>
+            </select>
+            <select id="memReg" class="select-well">
+              <option value="">Все статусы</option>
+              <option value="1">Зарегистрированы</option>
+              <option value="0">Без регистрации</option>
+            </select>
+            <select id="memSort" class="select-well">
+              <option value="trophies">По кубкам</option>
+              <option value="elo">По Ranked ELO</option>
+              <option value="battles">По боям (7д)</option>
+              <option value="joined">По дате входа</option>
+              <option value="nick">По нику</option>
+            </select>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Основные аккаунты</h2>
+              <div class="pager" id="memPager"></div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Игрок</th>
+                    <th>Тег</th>
+                    <th>Клан и роль</th>
+                    <th class="num">Кубки</th>
+                    <th class="num">Ranked ELO</th>
+                    <th class="num">Бои 7д / WR</th>
+                    <th>Пуш</th>
+                    <th>Статус</th>
+                  </tr>
+                </thead>
+                <tbody id="memTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" id="twinksPanel">
+            <div class="panel-head">
+              <h2>Привязанные твинки</h2>
+              <span class="muted mono small" id="twinksCount">0</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Ник твинка</th>
+                    <th>Тег</th>
+                    <th>Клан</th>
+                    <th>Роль в ростере</th>
+                    <th class="num">Кубки</th>
+                    <th>Владелец</th>
+                  </tr>
+                </thead>
+                <tbody id="twinksTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. БОИ И МЕТА -->
+        <section class="tab-view" id="tab-battles">
+          <div class="toolbar">
+            <input id="batSearch" class="input-well grow" placeholder="Игрок, #TAG, карта, бравлер..." />
+            <select id="batDays" class="select-well">
+              <option value="1">24 часа</option>
+              <option value="7" selected>7 дней</option>
+              <option value="14">14 дней</option>
+              <option value="30">30 дней</option>
+            </select>
+            <select id="batMode" class="select-well"><option value="">Все режимы</option></select>
+            <select id="batResult" class="select-well">
+              <option value="">Любой исход</option>
+              <option value="victory">Победы</option>
+              <option value="defeat">Поражения</option>
+              <option value="draw">Ничьи</option>
+            </select>
+            <label class="check-well"><input type="checkbox" id="batStar" /> Star Player</label>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Лидерборд по дельте кубков</h2>
+                <span class="muted small">минимум 3 боя</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>Игрок</th>
+                      <th class="num">Боёв</th>
+                      <th class="num">WR</th>
+                      <th class="num">Δ Кубки</th>
+                      <th class="num">Δ ELO</th>
+                      <th class="num">★</th>
+                    </tr>
+                  </thead>
+                  <tbody id="lbTbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Мета клана (бравлеры)</h2>
+                <span class="muted small">популярность и винрейт</span>
+              </div>
+              <div id="metaBrawlers" class="bar-list"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Лента боёв</h2>
+              <div class="pager" id="batPager"></div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Время (UTC)</th>
+                    <th>Игрок</th>
+                    <th>Режим и карта</th>
+                    <th>Бравлер</th>
+                    <th>Исход</th>
+                    <th class="num">Δ Кубки / ELO</th>
+                  </tr>
+                </thead>
+                <tbody id="batTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. СЕЗОННЫЙ ПУШ -->
+        <section class="tab-view" id="tab-push">
+          <div id="pushContainer" class="stack"></div>
+        </section>
+
+        <!-- 5. ЛИГА, СОСТАВЫ, СКРИМЫ, LFT -->
+        <section class="tab-view" id="tab-league">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Составы (MMR и 4 слота)</h2>
+              <span class="muted mono small" id="leaguesMeta"></span>
+            </div>
+            <div id="leaguesGrid" class="leagues-grid"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Скримы (активные и история)</h2>
+                <span class="muted mono small" id="scrimsMeta"></span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Матч</th>
+                      <th>Тип / Формат</th>
+                      <th>Счёт</th>
+                      <th>MMR</th>
+                      <th>Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody id="scrimsTbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Биржа поиска команды (LFT)</h2>
+                <span class="muted mono small" id="lftMeta"></span>
+              </div>
+              <div id="lftList" class="stack-sm"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. ТУРНИРЫ -->
+        <section class="tab-view" id="tab-tournaments">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Все турниры</h2>
+              <span class="muted mono small" id="tournMeta"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Название / Тип</th>
+                    <th>Формат</th>
+                    <th>Старт</th>
+                    <th class="num">Команды</th>
+                    <th class="num">Матчи</th>
+                    <th>Статус</th>
+                  </tr>
+                </thead>
+                <tbody id="tournTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. МОДЕРАЦИЯ -->
+        <section class="tab-view" id="tab-moderation">
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Предложения игроков</h2>
+                <select id="propStatusFilter" class="select-well small-ctrl">
+                  <option value="">Все</option>
+                  <option value="pending" selected>Ожидают</option>
+                  <option value="answered">Отвечено</option>
+                  <option value="approved">Одобрено</option>
+                  <option value="rejected">Отклонено</option>
+                </select>
+              </div>
+              <div id="proposalsList" class="stack-sm"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Конфликты входа в кланы</h2>
+                <span class="muted mono small" id="conflictsMeta"></span>
+              </div>
+              <div id="conflictsList" class="stack-sm"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Журнал админ-действий (последние 60)</h2>
+              <span class="muted mono small">admin_actions.log</span>
+            </div>
+            <pre id="adminLogBox" class="log-well"></pre>
+          </div>
+        </section>
+
+        <!-- 8. ЧАТЫ БОТА И ГАЛЕРЕЯ МЕДИА -->
+        <section class="tab-view" id="tab-chats">
+          <div class="toolbar">
+            <div class="chat-mode-switch">
+              <button type="button" class="btn-subtle small-ctrl active" id="btnChatModeDialogs">Диалоги</button>
+              <button type="button" class="btn-subtle small-ctrl" id="btnChatModeGallery">Галерея картинок</button>
+            </div>
+            <input id="chatSearch" class="input-well grow" placeholder="Поиск игрока или сообщения..." />
+            <label class="check-well small-ctrl"><input type="checkbox" id="chatMediaOnly" /> Только с фото</label>
+            <span id="chatStorageBadge" class="pill mono">Диск: —</span>
+          </div>
+
+          <div id="chatDialogsView" class="chat-layout">
+            <div class="chat-sidebar panel">
+              <div id="chatDialogsList" class="chat-list"></div>
+            </div>
+
+            <div class="chat-main panel">
+              <div class="chat-peer-head" id="chatPeerHead">
+                <div>
+                  <strong id="chatPeerName">Выбери диалог слева</strong>
+                  <div id="chatPeerSub" class="muted mono small">Можно открыть историю или написать любому игроку от лица бота</div>
+                </div>
+                <button type="button" id="btnOpenPeerProfile" class="btn-subtle small-ctrl" hidden>Профиль</button>
+              </div>
+
+              <div id="chatMessagesBox" class="chat-messages">
+                <div class="muted small" style="margin:auto">Выбери игрока слева, чтобы прочитать переписку или написать от лица бота.</div>
+              </div>
+
+              <form id="chatSendForm" class="chat-composer" hidden>
+                <label class="icon-btn chat-attach" title="Прикрепить картинку">
+                  <input type="file" id="chatPhotoInput" accept="image/*" hidden />
+                  🖼
+                </label>
+                <input id="chatTextInput" class="input-well grow" placeholder="Написать игроку от лица бота..." autocomplete="off" />
+                <span id="chatAttachName" class="pill small" hidden></span>
+                <button type="submit" id="chatSendBtn" class="btn-primary">Отправить</button>
+              </form>
+            </div>
+          </div>
+
+          <div id="chatGalleryView" class="panel" hidden>
+            <div class="panel-head">
+              <h2>Все картинки и медиа, присланные боту</h2>
+              <span id="galleryCount" class="muted mono small">0 файлов</span>
+            </div>
+            <div id="chatGalleryGrid" class="gallery-grid"></div>
+          </div>
+        </section>
+
+        <!-- 9. ЛОГИ И СИСТЕМА -->
+        <section class="tab-view" id="tab-logs">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Состояние баз данных</h2>
+              <span class="muted mono small" id="sysFreshness"></span>
+            </div>
+            <div id="sysDbsGrid" class="dbs-grid"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Поток логов</h2>
+              <div class="log-controls">
+                <select id="logSource" class="select-well small-ctrl"></select>
+                <select id="logLevel" class="select-well small-ctrl">
+                  <option value="">Все уровни</option>
+                  <option value="INFO">INFO</option>
+                  <option value="WARNING">WARNING</option>
+                  <option value="ERROR">ERROR</option>
+                </select>
+                <input id="logFilter" class="input-well small-ctrl" placeholder="Фильтр (regex / текст)" />
+                <label class="check-well"><input type="checkbox" id="logLive" checked /> Live</label>
+                <button id="logClear" class="btn-subtle small-ctrl">Очистить</button>
+              </div>
+            </div>
+            <pre id="liveLogBox" class="log-well tall"></pre>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- БОКОВОЙ DRAWER (КАРТОЧКА ИГРОКА / ТУРНИРА) -->
+  <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+  <aside id="detailDrawer" class="drawer" hidden aria-label="Подробная карточка">
+    <div class="drawer-head">
+      <div>
+        <h2 id="drawerTitle" class="drawer-title">Карточка</h2>
+        <div id="drawerSub" class="muted mono small"></div>
+      </div>
+      <button id="drawerClose" class="icon-btn" aria-label="Закрыть">✕</button>
+    </div>
+    <div id="drawerBody" class="drawer-body"></div>
+  </aside>
+
+  <!-- БЫСТРЫЙ ПОИСК (Ctrl+K) -->
+  <div id="cmdBackdrop" class="drawer-backdrop" hidden></div>
+  <div id="cmdModal" class="cmd-modal" hidden role="dialog" aria-label="Быстрый поиск игрока">
+    <div class="cmd-head">
+      <input id="cmdInput" class="input-well full-w" placeholder="Найти игрока по нику, @username, #TAG или TG ID..." autocomplete="off" />
+    </div>
+    <div id="cmdResults" class="cmd-results">
+      <div class="muted small" style="padding:12px">Начни вводить ник, тег или ID...</div>
+    </div>
+  </div>
+
+  <!-- ЛАЙТБОКС ПРОСМОТРА КАРТИНОК -->
+  <div id="lightbox" class="lightbox" hidden>
+    <button id="lightboxClose" class="icon-btn lightbox-close" aria-label="Закрыть">✕</button>
+    <img id="lightboxImg" src="" alt="Вложение" />
+    <div id="lightboxCaption" class="lightbox-caption"></div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/static/material_you.js"></script>
+  <script src="/static/charts.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

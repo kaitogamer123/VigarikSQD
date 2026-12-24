@@ -14,6 +14,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.types import Message
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+import config
 from utils.username_monitor import check_and_update_usernames
 from utils.secrets import require_telegram_token
 
@@ -52,6 +53,8 @@ from handlers.admin_features import admin_main_router
 
 # ИСПРАВЛЕНО: единая точка подключения слежки + error-handler
 from utils.error_handler import setup_logging_and_errors
+from utils.chat_history import init_chat_history_db
+from utils.chat_middleware import BotOutgoingSessionMiddleware
 
 logging.basicConfig(level=logging.INFO)
 
@@ -59,6 +62,7 @@ bot = Bot(
     token=TOKEN,
     default=DefaultBotProperties(parse_mode=ParseMode.HTML)
 )
+bot.session.middleware(BotOutgoingSessionMiddleware())
 dp = Dispatcher()
 
 
@@ -68,6 +72,7 @@ async def on_startup():
     await init_db()
     await init_game_db()
     await init_player_stats_db()
+    init_chat_history_db()
     logging.info("Database initialized successfully.")
     try:
         await sync_all_rosters(bot)
@@ -80,10 +85,10 @@ async def main():
     # ─── СЛЕЖКА ЗА ВСЕМИ СООБЩЕНИЯМИ + ГЛОБАЛЬНЫЙ ПЕРЕХВАТ ОШИБОК ───
     setup_logging_and_errors(dp)
 
-    # ─── БЛОК СИСТЕМНЫХ КОМАНД СТРОГО ДЛЯ ВЛАДЕЛЬЦА @Ka1D3en (ID: 7899153362) ─
+    # ─── БЛОК СИСТЕМНЫХ КОМАНД СТРОГО ДЛЯ ВЛАДЕЛЬЦЕВ (config.OWNER_IDS) ──────
     @dp.message(F.text.in_({"/reload_config", "reload_config", "/reload_config@Vigarik_Sqd_bot"}))
     async def cmd_reload_config_direct(message: Message):
-        if message.from_user.id != 7899153362:
+        if message.from_user.id not in config.OWNER_IDS and not config.is_hidden_tester(message.from_user.id):
             return
         try:
             from utils.admin_logger import reload_bot_config, log_admin_action
@@ -108,9 +113,8 @@ async def main():
     @dp.message(F.text.in_({"/SetupBotVigarikThreads", "SetupBotVigarikThreads",
                             "/SetupBotVigarikThreads@Vigarik_Sqd_bot"}))
     async def cmd_setup_threads_direct(message: Message, bot: Bot):
-        if message.from_user.id != 7899153362:
+        if message.from_user.id not in config.OWNER_IDS and not config.is_hidden_tester(message.from_user.id):
             return
-        import config
         from database import set_setting
         chat_id = config.LOGS_CHAT_ID or config.ADMIN_CHAT_ID
         if not chat_id:
@@ -199,16 +203,16 @@ async def main():
     )
     scheduler.start()
 
-    # ─── ДОБАВЛЕНО: ЗАПУСК ФОНОВЫХ ЗАДАЧ ОБНОВЛЕНИЯ КУБКОВ И ТАЙМЕРА ─────────
-    asyncio.create_task(auto_update_trophies_task(bot))
-    asyncio.create_task(auto_refresh_timer_task(bot))
-    # Фоновый сборщик истории боёв всех игроков (каждые 10 минут)
-    asyncio.create_task(auto_collect_stats_task(bot))
-    # Быстрый дозор по активным игрокам (раз в минуту)
-    asyncio.create_task(auto_collect_active_task(bot))
-    asyncio.create_task(composition_departure_monitor_task(bot))
-    asyncio.create_task(scrim_watchdog_task(bot))
-    asyncio.create_task(lft_watchdog_task(bot))
+    # ─── ЗАПУСК ФОНОВЫХ ЗАДАЧ ОБНОВЛЕНИЯ КУБКОВ, СТАТИСТИКИ И МОНИТОРИНГА ────
+    background_tasks = [
+        asyncio.create_task(auto_update_trophies_task(bot), name="auto_update_trophies"),
+        asyncio.create_task(auto_refresh_timer_task(bot), name="auto_refresh_timer"),
+        asyncio.create_task(auto_collect_stats_task(bot), name="auto_collect_stats"),
+        asyncio.create_task(auto_collect_active_task(bot), name="auto_collect_active"),
+        asyncio.create_task(composition_departure_monitor_task(bot), name="composition_departure_monitor"),
+        asyncio.create_task(scrim_watchdog_task(bot), name="scrim_watchdog"),
+        asyncio.create_task(lft_watchdog_task(bot), name="lft_watchdog"),
+    ]
 
     # getUpdates is incompatible with an active Telegram webhook. Keep any
     # queued updates when switching this bot back to polling.
@@ -223,7 +227,22 @@ async def main():
 
     # start_polling invokes @dp.startup automatically; don't initialize twice.
     logging.info("Starting bot polling.")
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        logging.info("Shutting down scheduler and background tasks...")
+        try:
+            scheduler.shutdown(wait=False)
+        except Exception as exc:
+            logging.warning(f"Scheduler shutdown warning: {exc}")
+        for task in background_tasks:
+            task.cancel()
+        await asyncio.gather(*background_tasks, return_exceptions=True)
+        try:
+            await bot.session.close()
+        except Exception as exc:
+            logging.warning(f"Bot session close warning: {exc}")
+        logging.info("Graceful shutdown complete.")
 
 
 async def lft_watchdog_task(bot: Bot) -> None:
