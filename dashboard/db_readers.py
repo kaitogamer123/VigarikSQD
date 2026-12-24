@@ -2,9 +2,14 @@
 import json
 import re
 import sqlite3
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import aiohttp
+
+from utils.secrets import get_secret
 
 from .config import (
     CHAT_HISTORY_DB,
@@ -16,6 +21,16 @@ from .config import (
     STATS_DB,
     VIGARIK_DB,
 )
+
+# 5-минутный RAM-кэш live-профилей Brawl Stars API по нормализованному тегу
+_bs_profile_cache: dict[str, tuple[dict, float]] = {}
+_BS_CACHE_TTL = 300
+
+LEFT_REASON_RU = {
+    "left_chat": "Вышел из чата",
+    "daily_check": "Не найден в чатах",
+    "kicked": "Исключён",
+}
 
 # SQL-логика исхода боя, идентичная player_stats_db._OUTCOME_SQL
 OUTCOME_SQL = """
@@ -462,12 +477,27 @@ def get_members(q: str = "", clan: str = "", role: str = "", reg: str = "",
     page = max(1, min(int(page or 1), pages))
     start = (page - 1) * per_page
 
+    archived = []
+    oconn = _open_ro(OLD_MEMB_DB)
+    if oconn:
+        try:
+            if _table_exists(oconn, "old_members"):
+                for r in oconn.execute("SELECT * FROM old_members ORDER BY left_at DESC LIMIT 120").fetchall():
+                    d = dict(r)
+                    d["clan_label"] = CLAN_LABELS.get(d.get("clan") or "", "—")
+                    d["role_label"] = ROLE_LABELS.get(d.get("role") or "member", d.get("role") or "—")
+                    d["reason_label"] = LEFT_REASON_RU.get(d.get("left_reason") or "", d.get("left_reason") or "—")
+                    archived.append(d)
+        finally:
+            oconn.close()
+
     return {
         "items": filtered[start:start + per_page],
         "total": total,
         "page": page,
         "pages": pages,
         "twinks": twinks,
+        "archived": archived,
     }
 
 
@@ -596,18 +626,203 @@ def get_member_detail(user_id: int) -> dict | None:
         finally:
             lconn.close()
 
+    # Актив в чате из chat_history.db
+    chat_activity = {"messages_total": 0, "messages_7d": 0, "last_message_at": ""}
+    cconn = _open_ro(CHAT_HISTORY_DB)
+    if cconn:
+        try:
+            if _table_exists(cconn, "chat_messages"):
+                uname = (member.get("username") or "").strip().lower()
+                r_all = cconn.execute(
+                    "SELECT COUNT(*) AS cnt, MAX(created_at) AS last_at FROM chat_messages "
+                    "WHERE (user_id = ? AND direction = 'in') "
+                    "   OR (user_id < 0 AND direction = 'in' AND LOWER(COALESCE(username,'')) = ? AND ? != '')",
+                    (user_id, uname, uname),
+                ).fetchone()
+                r_7d = cconn.execute(
+                    "SELECT COUNT(*) AS cnt FROM chat_messages "
+                    "WHERE ((user_id = ? AND direction = 'in') "
+                    "   OR (user_id < 0 AND direction = 'in' AND LOWER(COALESCE(username,'')) = ? AND ? != '')) "
+                    "  AND datetime(created_at) >= datetime('now', '-7 days')",
+                    (user_id, uname, uname),
+                ).fetchone()
+                chat_activity = {
+                    "messages_total": _safe_int(r_all["cnt"]) if r_all else 0,
+                    "messages_7d": _safe_int(r_7d["cnt"]) if r_7d else 0,
+                    "last_message_at": (r_all["last_at"] or "") if r_all else "",
+                }
+        finally:
+            cconn.close()
+
+    # Прогресс сезонного пуша игрока (что пушит и сколько осталось)
+    push_progress = None
+    m_clan = (member.get("clan") or "").strip()
+    if m_clan in ("squad", "academy"):
+        try:
+            po = get_push_overview()
+            clan_po = (po.get("clans") or {}).get(m_clan)
+            if clan_po:
+                pl = next((x for x in clan_po.get("players", []) if int(x["user_id"]) == int(user_id)), None)
+                if pl:
+                    push_progress = {
+                        **pl,
+                        "norms": clan_po.get("norms") or {},
+                        "top_trophies": clan_po.get("top_trophies") or 0,
+                        "started_at": clan_po.get("started_at") or "",
+                    }
+        except Exception:
+            pass
+
+    # Неактив в игре
+    last_battle_at = recent_battles[0]["battle_time"] if recent_battles else ""
+    inactive_label = "Нет боёв"
+    if last_battle_at:
+        try:
+            dt = datetime.strptime(last_battle_at[:19], "%Y-%m-%d %H:%M:%S")
+            diff_h = max(0.0, (datetime.utcnow() - dt).total_seconds() / 3600.0)
+            if diff_h >= 24:
+                inactive_label = f"{int(diff_h // 24)} дн. назад"
+            elif diff_h >= 1:
+                inactive_label = f"{int(diff_h)} ч. назад"
+            else:
+                inactive_label = "< 1 ч. назад"
+        except Exception:
+            pass
+
     return {
         "member": member,
         "clan_label": CLAN_LABELS.get(member.get("clan") or "", "—"),
         "role_label": ROLE_LABELS.get(member.get("role") or "member", member.get("role") or "member"),
         "twinks": twinks,
         "push_goal": push_goal,
+        "push_progress": push_progress,
         "windows": windows,
         "recent_battles": recent_battles,
         "top_brawlers": top_brawlers,
         "daily_trend": daily_trend,
         "league": league_info,
+        "chat_activity": chat_activity,
+        "last_battle_at": last_battle_at,
+        "inactive_label": inactive_label,
     }
+
+
+async def fetch_bs_live_profile(player_tag: str) -> dict | None:
+    """Live-профиль Brawl Stars API (с кэшем 5 мин): аватарка, победы 3v3/Solo/Duo и иконки бравлеров."""
+    nt = _norm_tag(player_tag)
+    if not nt:
+        return None
+    now = time.time()
+    cached = _bs_profile_cache.get(nt)
+    if cached and cached[1] > now:
+        return cached[0]
+
+    token = get_secret("BRAWL_API_TOKEN", "").strip()
+    if not token:
+        return None
+
+    url = f"https://api.brawlstars.com/v1/players/%23{nt}"
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            async with session.get(url, headers={"Authorization": f"Bearer {token}"}) as resp:
+                if resp.status != 200:
+                    return None
+                raw = await resp.json()
+    except Exception:
+        return None
+
+    icon_id = (raw.get("icon") or {}).get("id")
+    brawlers_raw = raw.get("brawlers") or []
+    brawlers_by_name = {}
+    top_bs = []
+    for b in sorted(brawlers_raw, key=lambda x: int(x.get("trophies") or 0), reverse=True):
+        bid = int(b.get("id") or 0)
+        bname = str(b.get("name") or "")
+        entry = {
+            "id": bid,
+            "name": bname,
+            "trophies": int(b.get("trophies") or 0),
+            "highest_trophies": int(b.get("highestTrophies") or 0),
+            "power": int(b.get("power") or 0),
+            "rank": int(b.get("rank") or 0),
+            "icon_url": f"https://cdn.brawlify.com/brawlers/borderless/{bid}.png" if bid else "",
+        }
+        brawlers_by_name[bname.upper()] = entry
+        if len(top_bs) < 8:
+            top_bs.append(entry)
+
+    club = raw.get("club") or {}
+    parsed = {
+        "name": raw.get("name") or "",
+        "tag": raw.get("tag") or f"#{nt}",
+        "icon_id": icon_id,
+        "icon_url": f"https://cdn.brawlify.com/profile-icons/regular/{icon_id}.png" if icon_id else "",
+        "trophies": int(raw.get("trophies") or 0),
+        "highest_trophies": int(raw.get("highestTrophies") or 0),
+        "exp_level": int(raw.get("expLevel") or 0),
+        "trio_victories": int(raw.get("3vs3Victories") or 0),
+        "solo_victories": int(raw.get("soloVictories") or 0),
+        "duo_victories": int(raw.get("duoVictories") or 0),
+        "brawlers_count": len(brawlers_raw),
+        "club_name": club.get("name") or "",
+        "club_tag": club.get("tag") or "",
+        "top_brawlers_bs": top_bs,
+        "brawlers_by_name": brawlers_by_name,
+    }
+    if len(_bs_profile_cache) > 200:
+        _bs_profile_cache.clear()
+    _bs_profile_cache[nt] = (parsed, now + _BS_CACHE_TTL)
+    return parsed
+
+
+async def get_member_full_profile(user_id: int) -> dict | None:
+    """Полный профиль игрока: БД + live Brawl Stars API + иконка любимого бравлера."""
+    base = get_member_detail(user_id)
+    if not base:
+        return None
+    bs = await fetch_bs_live_profile(base["member"].get("player_tag") or "")
+    favorite = None
+    if bs:
+        bmap = bs.get("brawlers_by_name") or {}
+        # Обогащаем top_brawlers (из истории боёв) реальными иконками бойцов
+        for tb in base.get("top_brawlers") or []:
+            matched = bmap.get(str(tb.get("brawler") or "").upper())
+            tb["icon_url"] = matched["icon_url"] if matched else ""
+            tb["trophies"] = matched["trophies"] if matched else 0
+            tb["power"] = matched["power"] if matched else 0
+        if base.get("top_brawlers"):
+            top_played = base["top_brawlers"][0]
+            matched = bmap.get(str(top_played.get("brawler") or "").upper())
+            favorite = {
+                "name": top_played["brawler"],
+                "games": top_played["games"],
+                "winrate": top_played["winrate"],
+                "icon_url": matched["icon_url"] if matched else "",
+                "trophies": matched["trophies"] if matched else 0,
+                "highest_trophies": matched["highest_trophies"] if matched else 0,
+                "power": matched["power"] if matched else 0,
+                "rank": matched["rank"] if matched else 0,
+            }
+        elif bs.get("top_brawlers_bs"):
+            b0 = bs["top_brawlers_bs"][0]
+            favorite = {
+                "name": b0["name"],
+                "games": 0,
+                "winrate": 0.0,
+                "icon_url": b0["icon_url"],
+                "trophies": b0["trophies"],
+                "highest_trophies": b0["highest_trophies"],
+                "power": b0["power"],
+                "rank": b0["rank"],
+            }
+        # Не гоним лишний огромный словарь на фронт
+        bs_clean = {k: v for k, v in bs.items() if k != "brawlers_by_name"}
+    else:
+        bs_clean = None
+
+    base["bs_profile"] = bs_clean
+    base["favorite_brawler"] = favorite
+    return base
 
 
 # ─── 3. БОИ И МЕТА ───────────────────────────────────────────────────────────

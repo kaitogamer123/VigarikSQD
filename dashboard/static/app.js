@@ -385,9 +385,297 @@
             </tr>`)
           .join("")
       : `<tr><td colspan="6" class="muted">Твинков нет.</td></tr>`;
+
+    // Архив ушедших (old_memb.db)
+    const arch = data.archived || [];
+    $("#archivedCount").textContent = `${arch.length} записей`;
+    $("#archivedTbody").innerHTML = arch.length
+      ? arch
+          .map((a) => `
+            <tr>
+              <td>
+                <div><strong>${esc(a.game_nick || a.first_name || "Без ника")}</strong></div>
+                <div class="muted mono small">${a.username ? "@" + esc(a.username) : "ID " + a.user_id}</div>
+              </td>
+              <td class="mono">${esc(a.player_tag || "—")}</td>
+              <td><div>${esc(a.clan_label)}</div><div class="muted small">${esc(a.role_label)}</div></td>
+              <td class="num">${fmtNum(a.trophies)}</td>
+              <td><span class="pill">${esc(a.reason_label)}</span></td>
+              <td class="mono small muted">${esc((a.left_at || "").slice(0, 16))}</td>
+            </tr>`)
+          .join("")
+      : `<tr><td colspan="6" class="muted">Архив ушедших пуст.</td></tr>`;
+  }
+
+  function renderMemberEditBar(m, pushGoal, prefix) {
+    const curRole = m.role || "member";
+    const curClan = m.clan || "";
+    const curGoal = (pushGoal && pushGoal.goal) ? pushGoal.goal : "";
+    return `
+      <div class="member-edit-bar">
+        <select id="${prefix}EditRole" class="select-well" title="Роль">
+          <option value="member" ${curRole === "member" ? "selected" : ""}>Участник</option>
+          <option value="helper" ${curRole === "helper" ? "selected" : ""}>Хелпер</option>
+          <option value="veteran" ${curRole === "veteran" ? "selected" : ""}>Ветеран</option>
+          <option value="vice" ${curRole === "vice" ? "selected" : ""}>Вице</option>
+          <option value="grand_vice" ${curRole === "grand_vice" ? "selected" : ""}>Гранд Вице</option>
+          <option value="president" ${curRole === "president" ? "selected" : ""}>Президент</option>
+        </select>
+        <select id="${prefix}EditClan" class="select-well" title="Клан">
+          <option value="" ${curClan === "" ? "selected" : ""}>Без клана</option>
+          <option value="squad" ${curClan === "squad" ? "selected" : ""}>ViGarik Squad</option>
+          <option value="academy" ${curClan === "academy" ? "selected" : ""}>ViGarik Academy</option>
+          <option value="events" ${curClan === "events" ? "selected" : ""}>ViGarik Events</option>
+        </select>
+        <select id="${prefix}EditGoal" class="select-well" title="Цель пуша">
+          <option value="" ${curGoal === "" ? "selected" : ""}>Пуш: не выбрана</option>
+          <option value="trophies" ${curGoal === "trophies" ? "selected" : ""}>Пуш: 🏆 Трофеи</option>
+          <option value="league" ${curGoal === "league" ? "selected" : ""}>Пуш: 🏅 Лига</option>
+        </select>
+        <button type="button" id="${prefix}SaveMemberBtn" class="btn-subtle small-ctrl">Сохранить</button>
+        <button type="button" id="${prefix}JumpChatBtn" class="btn-subtle small-ctrl">✉ Написать в чат</button>
+      </div>`;
+  }
+
+  function wireMemberEditBar(userId, prefix, onSaved) {
+    $(`#${prefix}SaveMemberBtn`)?.addEventListener("click", async () => {
+      const btn = $(`#${prefix}SaveMemberBtn`);
+      btn.disabled = true;
+      try {
+        await apiPost(`/api/admin/members/${userId}/update`, {
+          role: $(`#${prefix}EditRole`).value,
+          clan: $(`#${prefix}EditClan`).value,
+          push_goal: $(`#${prefix}EditGoal`).value,
+        });
+        toast("Профиль участника обновлён");
+        if (onSaved) onSaved();
+        if (state.tab === "members") loadMembers();
+      } catch (err) {
+        toast(`Ошибка сохранения: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $(`#${prefix}JumpChatBtn`)?.addEventListener("click", () => {
+      closeDrawer();
+      closeFullProfile();
+      state.activeChatUid = userId;
+      state.activeThreadId = "all";
+      state.chatMode = "dialogs";
+      switchTab("chats");
+    });
+  }
+
+  function openFullProfile(d) {
+    const m = d.member;
+    const bs = d.bs_profile;
+    const fav = d.favorite_brawler;
+    const pp = d.push_progress;
+    const ca = d.chat_activity || { messages_total: 0, messages_7d: 0, last_message_at: "" };
+    const w24 = (d.windows || {})["24h"] || {};
+    const w7 = (d.windows || {})["7d"] || {};
+    const w30 = (d.windows || {})["30d"] || {};
+    const wAll = (d.windows || {})["all"] || {};
+
+    const nick = m.game_nick || m.first_name || m.username || `ID ${m.user_id}`;
+    const avatarHtml = bs && bs.icon_url
+      ? `<img class="profile-avatar" src="${esc(bs.icon_url)}" alt="${esc(nick)}" />`
+      : `<div class="profile-avatar-fallback">${esc(nick.slice(0, 1).toUpperCase())}</div>`;
+
+    const tile = (name, w) => `
+      <div class="stat-tile">
+        <div class="muted small">${name}</div>
+        <div class="mono"><strong>${w.battles || 0}</strong> боёв</div>
+        <div class="small mono">WR ${w.winrate || 0}% · ${fmtDelta(w.trophy_delta || 0)} 🏆</div>
+      </div>`;
+
+    const favHtml = fav
+      ? `<div class="fav-brawler-card">
+          ${fav.icon_url ? `<img class="fav-brawler-icon" src="${esc(fav.icon_url)}" alt="${esc(fav.name)}" />` : ""}
+          <div style="display:flex;flex-direction:column;gap:4px;min-width:0">
+            <div style="font-size:17px;font-weight:650">${esc(fav.name)}</div>
+            <div class="mono small">
+              ${fav.trophies ? `${fmtNum(fav.trophies)} 🏆` : ""}
+              ${fav.highest_trophies ? ` (макс ${fmtNum(fav.highest_trophies)})` : ""}
+              ${fav.power ? ` · Сила ${fav.power}` : ""}
+              ${fav.rank ? ` · Ранг ${fav.rank}` : ""}
+            </div>
+            ${fav.games ? `<div class="small muted">В истории боёв: <strong class="mono">${fav.games}</strong> игр · WR <span class="${fav.winrate >= 50 ? "pos" : "neg"}">${fav.winrate}%</span></div>` : `<div class="small muted">Топ боец по кубкам в профиле Brawl Stars</div>`}
+          </div>
+        </div>`
+      : `<div class="muted small">Нет данных по любимому бравлеру.</div>`;
+
+    const victoriesHtml = bs
+      ? `<div class="stat-tiles">
+          <div class="stat-tile"><div class="muted small">Победы 3v3</div><div class="mono"><strong>${fmtNum(bs.trio_victories)}</strong></div></div>
+          <div class="stat-tile"><div class="muted small">Solo победы</div><div class="mono"><strong>${fmtNum(bs.solo_victories)}</strong></div></div>
+          <div class="stat-tile"><div class="muted small">Duo победы</div><div class="mono"><strong>${fmtNum(bs.duo_victories)}</strong></div></div>
+          <div class="stat-tile"><div class="muted small">Макс. кубки</div><div class="mono pos"><strong>${fmtNum(bs.highest_trophies)}</strong></div></div>
+        </div>
+        <div class="muted small mono" style="margin-top:8px">
+          Уровень опыта: ${bs.exp_level} · Бойцов: ${bs.brawlers_count}${bs.club_name ? ` · Клуб в игре: ${esc(bs.club_name)}` : ""}
+        </div>`
+      : `<div class="muted small">Live-профиль Brawl Stars недоступен (возможно, не указан тег или лимит API).</div>`;
+
+    let pushHtml = `<div class="muted small">Игрок не состоит в пуш-клане (Squad / Academy).</div>`;
+    if (pp) {
+      const gLabel = pp.goal === "trophies" ? "🏆 Трофеи" : pp.goal === "league" ? "🏅 Лига" : "❓ Не выбрана";
+      pushHtml = `
+        <div class="bar-meta">
+          <span>Цель: <strong>${gLabel}</strong></span>
+          <span class="mono">${fmtNum(pp.trophies)} / ${fmtNum(pp.target)} 🏆</span>
+        </div>
+        <div class="bar-track" style="height:10px;margin:8px 0"><div class="bar-fill" style="width:${pp.progress}%"></div></div>
+        <div class="bar-meta small">
+          <span>${pp.left > 0 ? `Осталось набить: <strong class="mono warn">${fmtNum(pp.left)} 🏆</strong>` : `<strong class="pos">✓ Минималка выполнена!</strong>`}</span>
+          <span class="mono">Прогресс: ${pp.progress}%${pp.delta !== null ? ` · Δ за сезон: ${fmtDelta(pp.delta)}` : ""}</span>
+        </div>
+        <div class="muted small" style="margin-top:6px">Макс. лига сезона: <strong>${esc(pp.ranked_max || m.ranked_season_max_rank || "—")}</strong></div>`;
+    } else if (d.push_goal) {
+      pushHtml = `<div>Цель: <strong>${esc(GOAL_RU[d.push_goal.goal] || d.push_goal.goal)}</strong></div>`;
+    }
+
+    const bsBrawlers = (bs && bs.top_brawlers_bs && bs.top_brawlers_bs.length) ? bs.top_brawlers_bs : [];
+    const bsBrawlersHtml = bsBrawlers.length
+      ? `<div class="brawlers-grid">${bsBrawlers
+          .map((b) => `
+            <div class="brawler-mini-card">
+              ${b.icon_url ? `<img src="${esc(b.icon_url)}" alt="${esc(b.name)}" />` : ""}
+              <div style="min-width:0">
+                <div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.name)}</div>
+                <div class="mono small pos">${fmtNum(b.trophies)} 🏆</div>
+                <div class="muted small">Сила ${b.power} · Р${b.rank}</div>
+              </div>
+            </div>`)
+          .join("")}</div>`
+      : `<div class="muted small">Нет данных по бойцам из Brawl Stars API.</div>`;
+
+    const battlesHtml = (d.recent_battles || []).length
+      ? `<div class="table-wrap"><table class="data-table compact">
+          <thead><tr><th>Время (UTC)</th><th>Режим / Карта</th><th>Бравлер</th><th>Исход</th><th class="num">Δ</th></tr></thead>
+          <tbody>${d.recent_battles
+            .map((b) => `
+              <tr>
+                <td class="mono small">${esc((b.battle_time || "").slice(5, 16))}</td>
+                <td><div>${esc(b.mode)}</div><div class="muted small">${esc(b.map)}</div></td>
+                <td>${esc(b.brawler || "—")} ${b.star_player ? "★" : ""}</td>
+                <td>${esc(BATTLE_RES_RU[String(b.result || "").toLowerCase()] || (b.rank ? "#" + b.rank : "—"))}</td>
+                <td class="num">${b.ranked_elo_change ? fmtDelta(b.ranked_elo_change) + " ELO" : fmtDelta(b.trophy_change)}</td>
+              </tr>`)
+            .join("")}</tbody></table></div>`
+      : `<div class="muted small">История боёв пока пуста.</div>`;
+
+    $("#fullProfileBody").innerHTML = `
+      <div class="profile-hero">
+        <div class="profile-hero-left">
+          ${avatarHtml}
+          <div style="min-width:0">
+            <h2 class="profile-name">${esc(nick)}</h2>
+            <div class="muted mono small">${esc(m.player_tag || "нет тега")} · ${m.username ? "@" + esc(m.username) : "без username"} · TG ID ${m.user_id}</div>
+            <div class="profile-badges">
+              <span class="pill ok">${esc(d.clan_label)}</span>
+              <span class="pill">${esc(d.role_label)}</span>
+              <span class="pill">${fmtNum(m.trophies)} 🏆</span>
+              <span class="pill">ELO ${fmtNum(m.ranked_elo)}</span>
+              ${d.league ? `<span class="pill warn">Состав: ${esc(d.league.name)} (${d.league.mmr} MMR)</span>` : ""}
+              <span class="pill">${m.registered ? "Зарегистрирован" : "Без регистрации"}</span>
+            </div>
+          </div>
+        </div>
+        <div class="profile-hero-actions">
+          <button type="button" id="fpCloseBtn" class="icon-btn" aria-label="Закрыть">✕</button>
+        </div>
+      </div>
+
+      ${renderMemberEditBar(m, d.push_goal, "fp")}
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h2>⭐ Любимый бравлер</h2><span class="muted small">с иконкой бойца</span></div>
+          ${favHtml}
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>🏆 История побед и профиль BS</h2><span class="muted small">live API</span></div>
+          ${victoriesHtml}
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h2>🎯 Сезонный пуш</h2><span class="muted small">что пушит и сколько осталось</span></div>
+          ${pushHtml}
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>💬 Актив в чате и игре</h2><span class="pill">${esc(d.inactive_label || "—")}</span></div>
+          <div class="stat-tiles">
+            <div class="stat-tile"><div class="muted small">Чат (7д)</div><div class="mono"><strong>${fmtNum(ca.messages_7d)}</strong></div><div class="muted small">сообщ.</div></div>
+            <div class="stat-tile"><div class="muted small">Чат (всего)</div><div class="mono"><strong>${fmtNum(ca.messages_total)}</strong></div><div class="muted small">${esc((ca.last_message_at || "—").slice(5, 16))}</div></div>
+            <div class="stat-tile"><div class="muted small">Боёв (7д)</div><div class="mono"><strong>${w7.battles || 0}</strong></div><div class="small mono">WR ${w7.winrate || 0}%</div></div>
+            <div class="stat-tile"><div class="muted small">Последний бой</div><div class="mono small"><strong>${esc((d.last_battle_at || "—").slice(5, 16))}</strong></div><div class="muted small">${esc(d.inactive_label || "")}</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>⚔️ Активность в игре по окнам</h2><span class="muted small">бои, винрейт и дельта кубков</span></div>
+        <div class="stat-tiles">
+          ${tile("24 часа", w24)}
+          ${tile("7 дней", w7)}
+          ${tile("30 дней", w30)}
+          ${tile("Всё время", wAll)}
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h2>🔥 Топ бойцов профиля</h2><span class="muted small">по кубкам в Brawl Stars</span></div>
+          ${bsBrawlersHtml}
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>📈 Дельта кубков за 14 дней</h2><span class="muted small">по истории боёв</span></div>
+          <div class="chart-well"><canvas id="chartFullPlayerTrend" height="170"></canvas></div>
+        </div>
+      </div>
+
+      ${(d.twinks || []).length ? `<div class="panel"><div class="panel-head"><h2>👥 Твинки игрока</h2></div><div style="display:flex;flex-wrap:wrap;gap:6px">${d.twinks.map((t) => `<span class="pill">${esc(t.game_nick)} (${esc(t.player_tag)}) · ${fmtNum(t.trophies)} 🏆</span>`).join("")}</div></div>` : ""}
+
+      <div class="panel">
+        <div class="panel-head"><h2>📜 Последние 25 боёв</h2><span class="muted small">история</span></div>
+        ${battlesHtml}
+      </div>
+    `;
+
+    const bd = $("#fullProfileBackdrop");
+    const mod = $("#fullProfileModal");
+    bd.hidden = false;
+    mod.hidden = false;
+    requestAnimationFrame(() => {
+      bd.classList.add("open");
+      mod.classList.add("open");
+      VGSCharts.drawPlayerTrend($("#chartFullPlayerTrend"), d.daily_trend || []);
+    });
+
+    $("#fpCloseBtn")?.addEventListener("click", closeFullProfile);
+    wireMemberEditBar(m.user_id, "fp", async () => {
+      const fresh = await apiGet(`/api/members/${m.user_id}`);
+      openFullProfile(fresh);
+    });
+  }
+
+  function closeFullProfile() {
+    const bd = $("#fullProfileBackdrop");
+    const mod = $("#fullProfileModal");
+    bd.classList.remove("open");
+    mod.classList.remove("open");
+    clearTimeout(closeFullProfile._t);
+    closeFullProfile._t = setTimeout(() => {
+      bd.hidden = true;
+      mod.hidden = true;
+    }, 240);
   }
 
   async function openMemberDrawer(userId) {
+    $("#btnOpenFullProfile").hidden = true;
     openDrawer("Загрузка профиля...", `TG ID ${userId}`, `<div class="muted">Загружаю данные...</div>`);
     try {
       const d = await apiGet(`/api/members/${userId}`);
@@ -396,9 +684,14 @@
       const w7 = (d.windows || {})["7d"] || {};
       const w30 = (d.windows || {})["30d"] || {};
       const wAll = (d.windows || {})["all"] || {};
+      const fav = d.favorite_brawler;
+      const ca = d.chat_activity || { messages_total: 0, messages_7d: 0 };
 
       $("#drawerTitle").textContent = m.game_nick || m.username || `ID ${m.user_id}`;
       $("#drawerSub").textContent = `${m.player_tag || "нет тега"} · ${d.clan_label} · ${d.role_label} · TG ${m.user_id}`;
+      const fullBtn = $("#btnOpenFullProfile");
+      fullBtn.hidden = false;
+      fullBtn.onclick = () => { closeDrawer(); openFullProfile(d); };
 
       const tile = (name, w) => `
         <div class="stat-tile">
@@ -409,7 +702,7 @@
 
       const brawlersHtml = (d.top_brawlers || []).length
         ? d.top_brawlers
-            .map((b) => `<span class="pill">${esc(b.brawler)} · ${b.games} (${b.winrate}%)</span>`)
+            .map((b) => `<span class="pill">${b.icon_url ? `<img src="${esc(b.icon_url)}" style="width:16px;height:16px;object-fit:contain;margin-right:4px" />` : ""}${esc(b.brawler)} · ${b.games} (${b.winrate}%)</span>`)
             .join(" ")
         : `<span class="muted small">Нет данных</span>`;
 
@@ -429,12 +722,16 @@
         : `<div class="muted small">История боёв пока пуста.</div>`;
 
       $("#drawerBody").innerHTML = `
+        ${renderMemberEditBar(m, d.push_goal, "dr")}
+
         <div class="stat-tiles">
           <div class="stat-tile"><div class="muted small">Кубки</div><div class="mono"><strong>${fmtNum(m.trophies)}</strong></div></div>
           <div class="stat-tile"><div class="muted small">Ranked ELO</div><div class="mono"><strong>${fmtNum(m.ranked_elo)}</strong></div><div class="muted small">${esc(m.ranked_season_max_rank || "")}</div></div>
-          <div class="stat-tile"><div class="muted small">Состав</div><div>${d.league ? esc(d.league.name) : "—"}</div><div class="muted small">${d.league ? "MMR " + d.league.mmr : ""}</div></div>
-          <div class="stat-tile"><div class="muted small">Цель пуша</div><div>${d.push_goal ? esc(GOAL_RU[d.push_goal.goal] || d.push_goal.goal) : "—"}</div></div>
+          <div class="stat-tile"><div class="muted small">Чат (7д / всего)</div><div class="mono"><strong>${ca.messages_7d} / ${ca.messages_total}</strong></div><div class="muted small">${esc(d.inactive_label || "")}</div></div>
+          <div class="stat-tile"><div class="muted small">Цель пуша</div><div>${d.push_goal ? esc(GOAL_RU[d.push_goal.goal] || d.push_goal.goal) : "—"}</div>${d.push_progress && d.push_progress.left > 0 ? `<div class="muted small">ост. ${fmtNum(d.push_progress.left)}</div>` : ""}</div>
         </div>
+
+        ${fav ? `<div class="fav-brawler-card">${fav.icon_url ? `<img class="fav-brawler-icon" style="width:52px;height:52px" src="${esc(fav.icon_url)}" alt="${esc(fav.name)}" />` : ""}<div><div class="muted small">Любимый бравлер</div><strong>${esc(fav.name)}</strong> ${fav.trophies ? `<span class="mono small pos">${fmtNum(fav.trophies)} 🏆</span>` : ""} ${fav.games ? `<span class="muted small">· ${fav.games} игр (${fav.winrate}%)</span>` : ""}</div></div>` : ""}
 
         <div>
           <div class="muted small" style="margin-bottom:6px">Статистика по окнам</div>
@@ -463,6 +760,7 @@
           ${battlesHtml}
         </div>
       `;
+      wireMemberEditBar(m.user_id, "dr", () => openMemberDrawer(m.user_id));
       requestAnimationFrame(() => VGSCharts.drawPlayerTrend($("#chartPlayerTrend"), d.daily_trend || []));
     } catch (err) {
       $("#drawerBody").innerHTML = `<div class="neg">Не удалось загрузить профиль: ${esc(err.message)}</div>`;
@@ -762,6 +1060,7 @@
   }
 
   async function openTournamentDrawer(tid) {
+    $("#btnOpenFullProfile").hidden = true;
     openDrawer(`Турнир #${tid}`, "Загрузка...", `<div class="muted">Загружаю сетку...</div>`);
     try {
       const d = await apiGet(`/api/tournaments/${tid}`);
@@ -799,7 +1098,32 @@
   // ─── 7. МОДЕРАЦИЯ (С ДЕЙСТВИЯМИ) ─────────────────────────────────────────
   async function loadModeration() {
     const st = $("#propStatusFilter").value;
-    const data = await apiGet(`/api/moderation?status=${encodeURIComponent(st)}`);
+    const [data, viol] = await Promise.all([
+      apiGet(`/api/moderation?status=${encodeURIComponent(st)}`),
+      apiGet("/api/violations?days=7"),
+    ]);
+
+    const inact = viol.inactive || [];
+    const noPush = viol.no_push_goal || [];
+    const unreg = viol.unregistered || [];
+    const chips = (arr, subFn) => arr.length
+      ? `<div class="viol-list">${arr.slice(0, 14).map((x) => `<button type="button" class="viol-chip" data-uid="${x.user_id}">${esc(x.nick)} <span class="muted">${esc(subFn(x))}</span></button>`).join("")}${arr.length > 14 ? `<span class="muted small">+ ещё ${arr.length - 14}</span>` : ""}</div>`
+      : `<div class="muted small">Нарушителей нет 🎉</div>`;
+
+    $("#violationsSummary").innerHTML = `
+      <div class="viol-kpis">
+        <div class="viol-kpi"><span class="muted small">Неактив 7+ дн.</span><strong class="${inact.length ? "neg" : "pos"}">${inact.length}</strong></div>
+        <div class="viol-kpi"><span class="muted small">Без цели пуша</span><strong class="${noPush.length ? "warn" : "pos"}">${noPush.length}</strong></div>
+        <div class="viol-kpi"><span class="muted small">Без регистрации</span><strong>${unreg.length}</strong></div>
+      </div>
+      <div class="muted small">Неактив ≥ 7 дней:</div>
+      ${chips(inact, (x) => x.inactive_label || "")}
+      <div class="muted small">Не выбрали цель пуша:</div>
+      ${chips(noPush, (x) => x.clan_label || "")}
+    `;
+    $$("#violationsSummary .viol-chip").forEach((b) => {
+      b.addEventListener("click", () => openMemberDrawer(Number(b.dataset.uid)));
+    });
 
     const props = data.proposals || [];
     $("#proposalsList").innerHTML = props.length
@@ -1355,6 +1679,78 @@
 
     $("#drawerClose").addEventListener("click", closeDrawer);
     $("#drawerBackdrop").addEventListener("click", closeDrawer);
+    $("#fullProfileBackdrop").addEventListener("click", closeFullProfile);
+
+    // ─── Рассылка и сводка нарушителей ────────────────────────────────
+    $("#bcPhoto").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      const badge = $("#bcAttachName");
+      if (f) { badge.textContent = `🖼 ${f.name.slice(0, 22)}`; badge.hidden = false; }
+      else { badge.hidden = true; }
+    });
+
+    $("#bcForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const target = $("#bcTarget").value;
+      const targetLabel = $("#bcTarget").selectedOptions[0]?.textContent || target;
+      const text = $("#bcText").value.trim();
+      const file = $("#bcPhoto").files && $("#bcPhoto").files[0];
+      if (!text && !file) { toast("Введите текст или прикрепите картинку/GIF", true); return; }
+      if (!confirm(`Отправить рассылку?\nАудитория: ${targetLabel}`)) return;
+
+      const btn = $("#bcSendBtn");
+      btn.disabled = true;
+      btn.textContent = "⏳ Отправка...";
+      try {
+        let resp;
+        if (file) {
+          const fd = new FormData();
+          fd.append("target", target);
+          fd.append("text", text);
+          fd.append("photo", file);
+          resp = await fetch("/api/admin/broadcast", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-Requested-With": "fetch" },
+            body: fd,
+          });
+        } else {
+          resp = await fetch("/api/admin/broadcast", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+            body: JSON.stringify({ target, text }),
+          });
+        }
+        const js = await resp.json().catch(() => ({}));
+        if (!resp.ok || js.ok === false) throw new Error(js.error || `HTTP ${resp.status}`);
+        $("#bcText").value = "";
+        $("#bcPhoto").value = "";
+        $("#bcAttachName").hidden = true;
+        toast(`Рассылка завершена: доставлено ${js.sent} из ${js.total}${js.failed ? ` (ошибок ${js.failed})` : ""}`);
+        loadModeration();
+      } catch (err) {
+        toast(`Ошибка рассылки: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Отправить рассылку";
+      }
+    });
+
+    $("#btnSendViolations").addEventListener("click", async () => {
+      if (!confirm("Отправить сводку по нарушителям в Базар админов?")) return;
+      const btn = $("#btnSendViolations");
+      btn.disabled = true;
+      try {
+        await apiPost("/api/admin/violations/send");
+        toast("Сводка по нарушителям отправлена в Базар админов");
+        loadModeration();
+      } catch (err) {
+        toast(`Ошибка отправки: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     // ─── Быстрый поиск Ctrl+K ────────────────────────────────────────
     function openCmd() {
@@ -1411,6 +1807,7 @@
         $("#cmdModal").hidden ? openCmd() : closeCmd();
       } else if (e.key === "Escape") {
         if (!$("#cmdModal").hidden) closeCmd();
+        else if (!$("#fullProfileModal").hidden) closeFullProfile();
         else closeDrawer();
       }
     });

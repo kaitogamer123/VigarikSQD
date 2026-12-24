@@ -16,6 +16,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 import config
 from utils.username_monitor import check_and_update_usernames
+from utils.violations_report import send_daily_violations_report
 from utils.secrets import require_telegram_token
 
 # Токен берётся только из server_secrets.env или переменной окружения.
@@ -200,6 +201,17 @@ async def main():
         max_instances=1,
         # После деплоя первая проверка пройдёт через минуту, дальше раз в сутки.
         next_run_time=datetime.now() + timedelta(minutes=1),
+    )
+    scheduler.add_job(
+        send_daily_violations_report,
+        trigger="cron",
+        hour=12,
+        minute=0,
+        args=[bot],
+        id="daily_violations_report",
+        replace_existing=True,
+        coalesce=True,
+        max_instances=1,
     )
     scheduler.start()
 

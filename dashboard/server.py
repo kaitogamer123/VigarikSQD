@@ -13,10 +13,14 @@ if str(ROOT_DIR) not in sys.path:
 os.chdir(ROOT_DIR)
 
 from dashboard.admin_actions import (
+    handle_broadcast,
     handle_conflict_resolve,
+    handle_member_update,
     handle_proposal_status,
     handle_trigger_sync,
     handle_update_push_norm,
+    handle_violations_get,
+    handle_violations_send,
 )
 from dashboard.auth import auth_middleware, handle_login_get, handle_login_post, handle_logout
 from dashboard.chat_api import (
@@ -34,7 +38,7 @@ from dashboard.config import DASHBOARD_HOST, DASHBOARD_PORT, STATIC_DIR
 from dashboard.db_readers import (
     get_battles_and_meta,
     get_league_overview,
-    get_member_detail,
+    get_member_full_profile,
     get_members,
     get_moderation_overview,
     get_overview,
@@ -87,7 +91,7 @@ async def api_member_detail(request: web.Request) -> web.Response:
         uid = int(request.match_info["id"])
     except ValueError:
         return web.json_response({"error": "invalid_id"}, status=400)
-    data = get_member_detail(uid)
+    data = await get_member_full_profile(uid)
     if not data:
         return web.json_response({"error": "not_found"}, status=404)
     return web.json_response(data)
@@ -192,6 +196,10 @@ def create_app() -> web.Application:
     app.router.add_post("/api/chats/{id}/topic", api_chat_add_topic)
 
     # Admin API
+    app.router.add_get("/api/violations", handle_violations_get)
+    app.router.add_post("/api/admin/violations/send", handle_violations_send)
+    app.router.add_post("/api/admin/broadcast", handle_broadcast)
+    app.router.add_post("/api/admin/members/{id}/update", handle_member_update)
     app.router.add_post("/api/admin/proposals/{id}/status", handle_proposal_status)
     app.router.add_post("/api/admin/conflicts/{id}/resolve", handle_conflict_resolve)
     app.router.add_post("/api/admin/push/norm", handle_update_push_norm)
