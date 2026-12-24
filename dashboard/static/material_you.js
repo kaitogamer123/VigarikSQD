@@ -7,10 +7,10 @@
 window.VGSMaterialYou = (() => {
   const PRESETS = [
     { id: "forest", name: "Forest (VoiceNotes)", hex: "#4D9D6C" },
+    { id: "crimson", name: "ViGarik Crimson", hex: "#D93B3B" },
     { id: "teal", name: "Teal (Le31zy)", hex: "#2D9AA6" },
     { id: "classic", name: "Classic Gold", hex: "#E6B830" },
     { id: "lavender", name: "Mellow Violet", hex: "#8E7CE8" },
-    { id: "mono", name: "Monochrome", hex: "#8A8E8C" },
   ];
 
   function hexToHsl(hex) {

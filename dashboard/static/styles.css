@@ -176,9 +176,9 @@ button, input, select, textarea {
 }
 
 .brand-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   background: var(--accent-soft);
   border: 1px solid var(--hairline-strong);
   color: var(--accent-bright);
@@ -186,7 +186,9 @@ button, input, select, textarea {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
 }
+.brand-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .brand-name {
   font-family: var(--font-display);

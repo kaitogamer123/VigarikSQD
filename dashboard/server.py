@@ -56,6 +56,10 @@ async def handle_index(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(STATIC_DIR / "index.html")
 
 
+async def handle_favicon(request: web.Request) -> web.StreamResponse:
+    return web.FileResponse(STATIC_DIR / "favicon.png")
+
+
 async def api_health(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
@@ -153,6 +157,7 @@ async def api_logs(request: web.Request) -> web.Response:
 def create_app() -> web.Application:
     app = web.Application(middlewares=[auth_middleware])
     app.router.add_get("/", handle_index)
+    app.router.add_get("/favicon.ico", handle_favicon)
     app.router.add_get("/login", handle_login_get)
     app.router.add_post("/login", handle_login_post)
     app.router.add_post("/logout", handle_logout)

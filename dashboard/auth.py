@@ -50,7 +50,7 @@ def is_authenticated(request: web.Request) -> bool:
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
     path = request.path
-    if path in ("/login", "/api/health") or path.startswith("/static/"):
+    if path in ("/login", "/api/health", "/favicon.ico") or path.startswith("/static/"):
         return await handler(request)
 
     if not is_authenticated(request):
