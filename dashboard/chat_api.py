@@ -16,6 +16,7 @@ from utils.chat_history import (
     init_chat_history_db,
     save_chat_message_sync,
     update_message_reaction_sync,
+    upsert_chat_topic_sync,
 )
 from utils.secrets import get_secret
 
@@ -39,9 +40,10 @@ ALLOWED_REACTIONS = {
 
 
 def _pinned_group_chats() -> list[dict]:
-    """Закреплённые групповые чаты в самом верху списка (Основа, Академия, Ивенты, Базар админов)."""
+    """Закреплённые групповые чаты (Основа, Академия, Ивенты, Базар админов) + известные топики."""
     clan_chats = getattr(bot_config, "CLAN_CHATS", {}) or {}
     news_targets = getattr(bot_config, "ADMIN_NEWS_TARGETS", {}) or {}
+    roster_topics = getattr(bot_config, "ROSTER_TOPICS", {}) or {}
     admin_chat_id = getattr(bot_config, "ADMIN_CHAT_ID", None)
 
     groups: list[dict] = []
@@ -55,10 +57,13 @@ def _pinned_group_chats() -> list[dict]:
         if not info or not info.get("chat_id"):
             continue
         cid = int(info["chat_id"])
-        topics = [{"id": 0, "label": "Общий чат"}]
+        topics = [{"id": 0, "label": "💬 Общий чат (General)"}]
         news = news_targets.get(key)
         if news and news.get("thread_id"):
-            topics.append({"id": int(news["thread_id"]), "label": "Новости клана"})
+            topics.append({"id": int(news["thread_id"]), "label": "📢 Новости клана"})
+        roster = roster_topics.get(key)
+        if roster and roster.get("thread_id"):
+            topics.append({"id": int(roster["thread_id"]), "label": "📋 Ростер участников"})
         groups.append({
             "user_id": cid,
             "nick": title,
@@ -73,9 +78,35 @@ def _pinned_group_chats() -> list[dict]:
             "nick": "💬 Базар админов",
             "key": "admin_chat",
             "is_group": True,
-            "topics": [{"id": 0, "label": "Общий чат"}],
+            "topics": [{"id": 0, "label": "💬 Общий чат (General)"}],
         })
     return groups
+
+
+def _merge_group_topics(conn: sqlite3.Connection, chat_id: int, base_topics: list[dict]) -> list[dict]:
+    """Объединяет топики из config.py с автообнаруженными топиками из chat_topics и chat_messages."""
+    by_id: dict[int, str] = {int(t["id"]): t["label"] for t in base_topics}
+    for r in conn.execute(
+        "SELECT thread_id, title FROM chat_topics WHERE chat_id = ? ORDER BY updated_at DESC",
+        (int(chat_id),),
+    ).fetchall():
+        tid = int(r["thread_id"])
+        title = str(r["title"] or "").strip()
+        if tid not in by_id or (title and not title.startswith("Топик #") and by_id[tid].startswith("Топик #")):
+            by_id[tid] = title or f"Топик #{tid}"
+    for r in conn.execute(
+        "SELECT DISTINCT thread_id FROM chat_messages WHERE user_id = ? AND COALESCE(thread_id, 0) > 0",
+        (int(chat_id),),
+    ).fetchall():
+        tid = int(r["thread_id"])
+        if tid not in by_id:
+            by_id[tid] = f"Топик #{tid}"
+
+    ordered = [{"id": 0, "label": by_id.get(0, "💬 Общий чат (General)")}]
+    for tid, label in by_id.items():
+        if tid != 0:
+            ordered.append({"id": tid, "label": label})
+    return ordered
 
 
 def _open_chat_db() -> sqlite3.Connection:
@@ -262,6 +293,8 @@ async def api_chat_messages(request: web.Request) -> web.Response:
 
     limit = max(20, min(int(request.query.get("limit", 120) or 120), 400))
     media_only = request.query.get("media_only") == "1"
+    raw_thread = (request.query.get("thread_id") or "").strip()
+    filter_thread = int(raw_thread) if raw_thread.lstrip("-").isdigit() else None
 
     pinned_by_id = {g["user_id"]: g for g in _pinned_group_chats()}
     group_info = pinned_by_id.get(peer_id)
@@ -271,13 +304,20 @@ async def api_chat_messages(request: web.Request) -> web.Response:
 
     conn = _open_chat_db()
     try:
-        media_sql = (
-            "AND (TRIM(COALESCE(media_file_id, '')) != '' OR TRIM(COALESCE(media_path, '')) != '')"
-            if media_only else ""
-        )
+        topics = _merge_group_topics(conn, peer_id, group_info["topics"]) if group_info else []
+        topic_labels = {int(t["id"]): t["label"] for t in topics}
+
+        clauses = ["user_id = ?"]
+        params: list = [peer_id]
+        if media_only:
+            clauses.append("(TRIM(COALESCE(media_file_id, '')) != '' OR TRIM(COALESCE(media_path, '')) != '')")
+        if group_info and filter_thread is not None and filter_thread >= 0:
+            clauses.append("COALESCE(thread_id, 0) = ?")
+            params.append(filter_thread)
+
         rows = conn.execute(
-            f"SELECT * FROM chat_messages WHERE user_id = ? {media_sql} ORDER BY id DESC LIMIT ?",
-            (peer_id, limit),
+            f"SELECT * FROM chat_messages WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?",
+            (*params, limit),
         ).fetchall()
     finally:
         conn.close()
@@ -288,6 +328,9 @@ async def api_chat_messages(request: web.Request) -> web.Response:
         d = dict(r)
         d["media_url"] = _build_media_url(d)
         d["reactions"] = _parse_reactions(d.get("reactions"))
+        tid = int(d.get("thread_id") or 0)
+        d["thread_id"] = tid
+        d["topic_label"] = topic_labels.get(tid, f"Топик #{tid}" if tid > 0 else "Общий чат") if group_info else ""
         if d.get("tg_message_id"):
             by_tg_id[int(d["tg_message_id"])] = d
         messages.append(d)
@@ -312,7 +355,7 @@ async def api_chat_messages(request: web.Request) -> web.Response:
             "clan_label": "Групповой чат",
             "trophies": 0,
             "is_group": True,
-            "topics": group_info["topics"],
+            "topics": topics,
         }
     else:
         peer = {
@@ -561,6 +604,7 @@ async def api_chat_send(request: web.Request) -> web.Response:
         media_mime=file_mime if saved_file_id else "",
         tg_message_id=tg_msg_id,
         reply_to_tg_id=reply_to_id if reply_to_id > 0 else None,
+        thread_id=thread_id if thread_id > 0 else 0,
     )
     _append_admin_log(
         f"Отправил от лица бота в чат {chat_id}{f' (топик {thread_id})' if thread_id else ''}: "
@@ -658,3 +702,25 @@ async def api_chat_import_json(request: web.Request) -> web.Response:
         f"Импортировал историю JSON в чат {chat_id}: добавлено {res['imported']}, пропущено дублей {res['skipped']}"
     )
     return web.json_response({"ok": True, **res})
+
+
+async def api_chat_add_topic(request: web.Request) -> web.Response:
+    """Ручное добавление или переименование топика форум-группы (ID + название)."""
+    try:
+        chat_id = int(request.match_info["id"])
+    except ValueError:
+        return web.json_response({"ok": False, "error": "Некорректный ID чата"}, status=400)
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Некорректный JSON"}, status=400)
+    try:
+        thread_id = int(body.get("thread_id"))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "ID топика должен быть числом"}, status=400)
+    if thread_id <= 0:
+        return web.json_response({"ok": False, "error": "ID топика должен быть > 0"}, status=400)
+    title = str(body.get("title") or "").strip()[:60] or f"Топик #{thread_id}"
+    upsert_chat_topic_sync(chat_id, thread_id, title)
+    _append_admin_log(f"Добавил/переименовал топик #{thread_id} («{title}») в чате {chat_id}")
+    return web.json_response({"ok": True, "thread_id": thread_id, "title": title})

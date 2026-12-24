@@ -201,6 +201,7 @@ class BotOutgoingSessionMiddleware(BaseRequestMiddleware):
                     elif getattr(result, "animation", None):
                         out_file_id = result.animation.file_id
                         out_mime = result.animation.mime_type or "video/mp4"
+                    out_thread_id = getattr(method, "message_thread_id", None) or 0
                     asyncio.create_task(
                         save_chat_message(
                             user_id=chat_id,
@@ -210,6 +211,7 @@ class BotOutgoingSessionMiddleware(BaseRequestMiddleware):
                             media_file_id=out_file_id,
                             media_mime=out_mime,
                             tg_message_id=tg_msg_id,
+                            thread_id=out_thread_id,
                         )
                     )
         except Exception as exc:

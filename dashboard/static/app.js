@@ -9,6 +9,7 @@
     logEventSource: null,
     logLines: [],
     activeChatUid: null,
+    activeThreadId: "all",
     chatMode: "dialogs",
     chatPollTimer: null,
     replyTo: null,
@@ -903,8 +904,8 @@
     }, 5000);
   }
 
-  function setReplyTarget(mid, author, text) {
-    state.replyTo = { mid, author, text };
+  function setReplyTarget(mid, author, text, threadId = 0) {
+    state.replyTo = { mid, author, text, threadId: Number(threadId || 0) };
     $("#chatReplyAuthor").textContent = `↩ Ответ для ${author}`;
     $("#chatReplyText").textContent = text || "[Медиа]";
     $("#chatReplyBar").hidden = false;
@@ -994,6 +995,7 @@
     $$("#chatDialogsList .chat-peer-row").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.activeChatUid = Number(btn.dataset.uid);
+        state.activeThreadId = "all";
         clearReplyTarget();
         $$("#chatDialogsList .chat-peer-row").forEach((b) => b.classList.toggle("active", b === btn));
         loadChatMessages(state.activeChatUid, true);
@@ -1006,6 +1008,9 @@
       limit: "150",
       media_only: $("#chatMediaOnly").checked ? "1" : "0",
     });
+    if (state.activeThreadId !== "all") {
+      qs.set("thread_id", String(state.activeThreadId));
+    }
     const data = await apiGet(`/api/chats/${uid}?${qs}`);
     const p = data.peer;
     $("#chatPeerName").textContent = p.nick;
@@ -1015,15 +1020,21 @@
     profBtn.onclick = () => openMemberDrawer(p.user_id);
 
     const topicSel = $("#chatTopicSelect");
+    const addTopicBtn = $("#btnAddTopic");
     const topics = p.topics || [];
-    if (p.is_group && topics.length > 1) {
-      const prev = topicSel.value;
-      topicSel.innerHTML = topics.map((t) => `<option value="${t.id}">${esc(t.label)}</option>`).join("");
-      if (topicSel.querySelector(`option[value="${CSS.escape(prev)}"]`)) topicSel.value = prev;
+    if (p.is_group) {
+      const opts = [`<option value="all">📂 Все топики</option>`].concat(
+        topics.map((t) => `<option value="${t.id}">${esc(t.label)}</option>`)
+      );
+      topicSel.innerHTML = opts.join("");
+      const curVal = String(state.activeThreadId);
+      topicSel.value = topicSel.querySelector(`option[value="${CSS.escape(curVal)}"]`) ? curVal : "all";
       topicSel.hidden = false;
+      addTopicBtn.hidden = false;
     } else {
       topicSel.innerHTML = "";
       topicSel.hidden = true;
+      addTopicBtn.hidden = true;
     }
 
     $("#chatSendForm").hidden = false;
@@ -1054,10 +1065,13 @@
               ? `<div class="msg-reply-quote"><strong>${esc(m.reply_preview.author)}:</strong> ${esc(m.reply_preview.text)}</div>`
               : "";
             const replySnippet = (m.text || (m.media_url ? `[${m.msg_type}]` : "")).slice(0, 70);
+            const topicBadge = p.is_group && m.topic_label && state.activeThreadId === "all"
+              ? `<span class="pill" style="padding:1px 6px;font-size:10.5px">${esc(m.topic_label)}</span>`
+              : "";
             const reactBar = tgMid
               ? `<div class="msg-react-bar">
                   ${curReacts.map((em) => `<button type="button" class="react-badge" data-mid="${tgMid}" data-em="" title="Снять реакцию">${esc(em)}</button>`).join("")}
-                  <button type="button" class="react-trigger btn-reply-msg" data-mid="${tgMid}" data-author="${esc(roleTag)}" data-text="${esc(replySnippet)}" title="Ответить на это сообщение">↩</button>
+                  <button type="button" class="react-trigger btn-reply-msg" data-mid="${tgMid}" data-tid="${m.thread_id || 0}" data-author="${esc(roleTag)}" data-text="${esc(replySnippet)}" title="Ответить на это сообщение">↩</button>
                   <button type="button" class="react-trigger btn-react-toggle" data-mid="${tgMid}" title="Поставить реакцию от бота">+☺</button>
                   <div class="react-picker" id="rpick-${tgMid}" hidden>
                     ${QUICK_REACTIONS.map((em) => `<button type="button" class="react-opt" data-mid="${tgMid}" data-em="${em}">${em}</button>`).join("")}
@@ -1068,7 +1082,7 @@
             return `
               <div class="msg-bubble ${esc(m.direction)}">
                 <div class="msg-meta">
-                  <span>${esc(roleTag)}</span>
+                  <span>${esc(roleTag)} ${topicBadge}</span>
                   <span class="mono">${esc((m.created_at || "").slice(5, 16))}</span>
                 </div>
                 ${replyQuote}
@@ -1085,7 +1099,7 @@
     });
 
     $$("#chatMessagesBox .btn-reply-msg").forEach((btn) => {
-      btn.addEventListener("click", () => setReplyTarget(Number(btn.dataset.mid), btn.dataset.author, btn.dataset.text));
+      btn.addEventListener("click", () => setReplyTarget(Number(btn.dataset.mid), btn.dataset.author, btn.dataset.text, Number(btn.dataset.tid || 0)));
     });
 
     $$("#chatMessagesBox .btn-react-toggle").forEach((btn) => {
@@ -1391,7 +1405,12 @@
       btn.disabled = true;
       btn.textContent = "⏳";
       const topicSel = $("#chatTopicSelect");
-      const threadId = !topicSel.hidden && topicSel.value ? Number(topicSel.value) : 0;
+      let threadId = 0;
+      if (state.replyTo && state.replyTo.threadId > 0) {
+        threadId = state.replyTo.threadId;
+      } else if (!topicSel.hidden && topicSel.value && topicSel.value !== "all") {
+        threadId = Number(topicSel.value) || 0;
+      }
       const replyId = state.replyTo ? state.replyTo.mid : 0;
       try {
         let resp;
@@ -1429,6 +1448,26 @@
       } finally {
         btn.disabled = false;
         btn.textContent = "Отправить";
+      }
+    });
+    $("#chatTopicSelect").addEventListener("change", (e) => {
+      state.activeThreadId = e.target.value;
+      if (state.activeChatUid) loadChatMessages(state.activeChatUid, true);
+    });
+    $("#btnAddTopic").addEventListener("click", async () => {
+      if (!state.activeChatUid) return;
+      const tidRaw = prompt("ID топика (напиши get_id в нужном топике Telegram, чтобы узнать):");
+      if (!tidRaw) return;
+      const tid = Number(tidRaw.trim());
+      if (!Number.isInteger(tid) || tid <= 0) { toast("ID топика должен быть положительным числом", true); return; }
+      const title = prompt("Название топика (например: Флуд, Скримы, Мемы):", `Топик #${tid}`) || `Топик #${tid}`;
+      try {
+        await apiPost(`/api/chats/${state.activeChatUid}/topic`, { thread_id: tid, title });
+        state.activeThreadId = String(tid);
+        toast(`Топик «${title}» добавлен`);
+        loadChatMessages(state.activeChatUid, true);
+      } catch (err) {
+        toast(err.message, true);
       }
     });
     $("#chatReplyCancel").addEventListener("click", clearReplyTarget);

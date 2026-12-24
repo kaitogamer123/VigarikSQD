@@ -70,10 +70,28 @@ def init_chat_history_db() -> None:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN reactions TEXT DEFAULT '[]'")
         if "reply_to_tg_id" not in cols:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN reply_to_tg_id INTEGER")
+        if "thread_id" not in cols:
+            conn.execute("ALTER TABLE chat_messages ADD COLUMN thread_id INTEGER DEFAULT 0")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_topics (
+                chat_id INTEGER NOT NULL,
+                thread_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+                PRIMARY KEY (chat_id, thread_id)
+            )
+            """
+        )
 
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id "
             "ON chat_messages (user_id, id DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_messages_thread "
+            "ON chat_messages (user_id, thread_id, id DESC)"
         )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_file_id "
@@ -104,6 +122,41 @@ def get_media_storage_stats() -> dict:
     }
 
 
+def upsert_chat_topic_sync(chat_id: int, thread_id: int, title: str = "") -> None:
+    """Запоминает топик форум-группы; не затирает хорошее название пустой строкой."""
+    if not thread_id or int(thread_id) <= 0:
+        return
+    init_chat_history_db()
+    clean_title = str(title or "").strip()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = _connect()
+    try:
+        if clean_title:
+            conn.execute(
+                """
+                INSERT INTO chat_topics (chat_id, thread_id, title, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(chat_id, thread_id) DO UPDATE SET
+                    title = excluded.title,
+                    updated_at = excluded.updated_at
+                """,
+                (int(chat_id), int(thread_id), clean_title, now_str),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO chat_topics (chat_id, thread_id, title, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(chat_id, thread_id) DO UPDATE SET
+                    updated_at = excluded.updated_at
+                """,
+                (int(chat_id), int(thread_id), f"Топик #{int(thread_id)}", now_str),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def save_chat_message_sync(
     user_id: int,
     direction: str,
@@ -116,8 +169,10 @@ def save_chat_message_sync(
     media_mime: str = "",
     tg_message_id: Optional[int] = None,
     reply_to_tg_id: Optional[int] = None,
+    thread_id: Optional[int] = None,
 ) -> int:
     init_chat_history_db()
+    tid = int(thread_id) if thread_id else 0
     conn = _connect()
     try:
         cur = conn.execute(
@@ -125,8 +180,8 @@ def save_chat_message_sync(
             INSERT INTO chat_messages
                 (user_id, username, first_name, direction, msg_type, text,
                  media_path, media_file_id, media_mime, tg_message_id, reactions,
-                 reply_to_tg_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
+                 reply_to_tg_id, thread_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?)
             """,
             (
                 int(user_id),
@@ -140,6 +195,7 @@ def save_chat_message_sync(
                 str(media_mime or ""),
                 int(tg_message_id) if tg_message_id else None,
                 int(reply_to_tg_id) if reply_to_tg_id else None,
+                tid,
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             ),
         )
@@ -296,6 +352,7 @@ async def save_chat_message(
     media_mime: str = "",
     tg_message_id: Optional[int] = None,
     reply_to_tg_id: Optional[int] = None,
+    thread_id: Optional[int] = None,
 ) -> int:
     return await asyncio.to_thread(
         save_chat_message_sync,
@@ -310,6 +367,7 @@ async def save_chat_message(
         media_mime,
         tg_message_id,
         reply_to_tg_id,
+        thread_id,
     )
 
 
@@ -353,7 +411,22 @@ async def record_incoming_message(message: Message, tracked_group_ids: set[int] 
     msg_type, file_id, mime = _extract_media_info(message)
     text = message.text or message.caption or ""
 
+    thread_id = getattr(message, "message_thread_id", None) or 0
+    if is_tracked_group and thread_id:
+        topic_name = ""
+        if getattr(message, "forum_topic_created", None):
+            topic_name = getattr(message.forum_topic_created, "name", "") or ""
+        elif getattr(message, "forum_topic_edited", None):
+            topic_name = getattr(message.forum_topic_edited, "name", "") or ""
+        elif getattr(message, "reply_to_message", None) and getattr(message.reply_to_message, "forum_topic_created", None):
+            topic_name = getattr(message.reply_to_message.forum_topic_created, "name", "") or ""
+        await asyncio.to_thread(upsert_chat_topic_sync, peer_id, thread_id, topic_name)
+
     reply_to_id = getattr(getattr(message, "reply_to_message", None), "message_id", None)
+    # В форум-топиках Telegram ставит reply_to_message.message_id == thread_id на обычные сообщения
+    if reply_to_id and thread_id and int(reply_to_id) == int(thread_id):
+        reply_to_id = None
+
     await save_chat_message(
         user_id=peer_id,
         direction="in",
@@ -366,4 +439,5 @@ async def record_incoming_message(message: Message, tracked_group_ids: set[int] 
         media_mime=mime or "",
         tg_message_id=message.message_id,
         reply_to_tg_id=reply_to_id,
+        thread_id=thread_id,
     )

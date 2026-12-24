@@ -20,6 +20,7 @@ from dashboard.admin_actions import (
 )
 from dashboard.auth import auth_middleware, handle_login_get, handle_login_post, handle_logout
 from dashboard.chat_api import (
+    api_chat_add_topic,
     api_chat_import_json,
     api_chat_media_file,
     api_chat_messages,
@@ -182,6 +183,7 @@ def create_app() -> web.Application:
     app.router.add_post("/api/chats/{id}/send", api_chat_send)
     app.router.add_post("/api/chats/{id}/react", api_chat_react)
     app.router.add_post("/api/chats/{id}/import", api_chat_import_json)
+    app.router.add_post("/api/chats/{id}/topic", api_chat_add_topic)
 
     # Admin API
     app.router.add_post("/api/admin/proposals/{id}/status", handle_proposal_status)
