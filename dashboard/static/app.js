@@ -675,95 +675,39 @@
   }
 
   async function openMemberDrawer(userId) {
-    $("#btnOpenFullProfile").hidden = true;
-    openDrawer("Загрузка профиля...", `TG ID ${userId}`, `<div class="muted">Загружаю данные...</div>`);
-    try {
-      const d = await apiGet(`/api/members/${userId}`);
-      const m = d.member;
-      const w24 = (d.windows || {})["24h"] || {};
-      const w7 = (d.windows || {})["7d"] || {};
-      const w30 = (d.windows || {})["30d"] || {};
-      const wAll = (d.windows || {})["all"] || {};
-      const fav = d.favorite_brawler;
-      const ca = d.chat_activity || { messages_total: 0, messages_7d: 0 };
-
-      $("#drawerTitle").textContent = m.game_nick || m.username || `ID ${m.user_id}`;
-      $("#drawerSub").textContent = `${m.player_tag || "нет тега"} · ${d.clan_label} · ${d.role_label} · TG ${m.user_id}`;
-      const fullBtn = $("#btnOpenFullProfile");
-      fullBtn.hidden = false;
-      fullBtn.onclick = () => { closeDrawer(); openFullProfile(d); };
-
-      const tile = (name, w) => `
-        <div class="stat-tile">
-          <div class="muted small">${name}</div>
-          <div class="mono"><strong>${w.battles || 0}</strong> боёв</div>
-          <div class="small mono">WR ${w.winrate || 0}% · ${fmtDelta(w.trophy_delta || 0)} 🏆</div>
-        </div>`;
-
-      const brawlersHtml = (d.top_brawlers || []).length
-        ? d.top_brawlers
-            .map((b) => `<span class="pill">${b.icon_url ? `<img src="${esc(b.icon_url)}" style="width:16px;height:16px;object-fit:contain;margin-right:4px" />` : ""}${esc(b.brawler)} · ${b.games} (${b.winrate}%)</span>`)
-            .join(" ")
-        : `<span class="muted small">Нет данных</span>`;
-
-      const battlesHtml = (d.recent_battles || []).length
-        ? `<div class="table-wrap"><table class="data-table compact">
-            <thead><tr><th>Время</th><th>Режим / Карта</th><th>Бравлер</th><th>Исход</th><th class="num">Δ</th></tr></thead>
-            <tbody>${d.recent_battles
-              .map((b) => `
-                <tr>
-                  <td class="mono small">${esc((b.battle_time || "").slice(5, 16))}</td>
-                  <td><div>${esc(b.mode)}</div><div class="muted small">${esc(b.map)}</div></td>
-                  <td>${esc(b.brawler || "—")} ${b.star_player ? "★" : ""}</td>
-                  <td>${esc(BATTLE_RES_RU[String(b.result || "").toLowerCase()] || (b.rank ? "#" + b.rank : "—"))}</td>
-                  <td class="num">${b.ranked_elo_change ? fmtDelta(b.ranked_elo_change) + " ELO" : fmtDelta(b.trophy_change)}</td>
-                </tr>`)
-              .join("")}</tbody></table></div>`
-        : `<div class="muted small">История боёв пока пуста.</div>`;
-
-      $("#drawerBody").innerHTML = `
-        ${renderMemberEditBar(m, d.push_goal, "dr")}
-
-        <div class="stat-tiles">
-          <div class="stat-tile"><div class="muted small">Кубки</div><div class="mono"><strong>${fmtNum(m.trophies)}</strong></div></div>
-          <div class="stat-tile"><div class="muted small">Ranked ELO</div><div class="mono"><strong>${fmtNum(m.ranked_elo)}</strong></div><div class="muted small">${esc(m.ranked_season_max_rank || "")}</div></div>
-          <div class="stat-tile"><div class="muted small">Чат (7д / всего)</div><div class="mono"><strong>${ca.messages_7d} / ${ca.messages_total}</strong></div><div class="muted small">${esc(d.inactive_label || "")}</div></div>
-          <div class="stat-tile"><div class="muted small">Цель пуша</div><div>${d.push_goal ? esc(GOAL_RU[d.push_goal.goal] || d.push_goal.goal) : "—"}</div>${d.push_progress && d.push_progress.left > 0 ? `<div class="muted small">ост. ${fmtNum(d.push_progress.left)}</div>` : ""}</div>
-        </div>
-
-        ${fav ? `<div class="fav-brawler-card">${fav.icon_url ? `<img class="fav-brawler-icon" style="width:52px;height:52px" src="${esc(fav.icon_url)}" alt="${esc(fav.name)}" />` : ""}<div><div class="muted small">Любимый бравлер</div><strong>${esc(fav.name)}</strong> ${fav.trophies ? `<span class="mono small pos">${fmtNum(fav.trophies)} 🏆</span>` : ""} ${fav.games ? `<span class="muted small">· ${fav.games} игр (${fav.winrate}%)</span>` : ""}</div></div>` : ""}
-
-        <div>
-          <div class="muted small" style="margin-bottom:6px">Статистика по окнам</div>
-          <div class="stat-tiles">
-            ${tile("24 часа", w24)}
-            ${tile("7 дней", w7)}
-            ${tile("30 дней", w30)}
-            ${tile("Всё время", wAll)}
+    const bd = $("#fullProfileBackdrop");
+    const mod = $("#fullProfileModal");
+    $("#fullProfileBody").innerHTML = `
+      <div class="profile-hero">
+        <div class="profile-hero-left">
+          <div class="profile-avatar-fallback">…</div>
+          <div>
+            <h2 class="profile-name">Загрузка профиля...</h2>
+            <div class="muted mono small">TG ID ${userId} · подтягиваю данные из БД и Brawl Stars API</div>
           </div>
         </div>
-
-        <div>
-          <div class="muted small" style="margin-bottom:6px">Дельта кубков за 14 дней</div>
-          <div class="chart-well"><canvas id="chartPlayerTrend" height="130"></canvas></div>
+        <div class="profile-hero-actions">
+          <button type="button" id="fpCloseBtn" class="icon-btn" aria-label="Закрыть">✕</button>
         </div>
+      </div>`;
+    bd.hidden = false;
+    mod.hidden = false;
+    requestAnimationFrame(() => {
+      bd.classList.add("open");
+      mod.classList.add("open");
+    });
+    $("#fpCloseBtn")?.addEventListener("click", closeFullProfile);
 
-        <div>
-          <div class="muted small" style="margin-bottom:6px">Любимые бравлеры</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px">${brawlersHtml}</div>
-        </div>
-
-        ${(d.twinks || []).length ? `<div><div class="muted small" style="margin-bottom:6px">Твинки игрока</div>${d.twinks.map((t) => `<span class="pill">${esc(t.game_nick)} (${esc(t.player_tag)}) · ${fmtNum(t.trophies)} 🏆</span>`).join(" ")}</div>` : ""}
-
-        <div>
-          <div class="muted small" style="margin-bottom:6px">Последние 25 боёв</div>
-          ${battlesHtml}
-        </div>
-      `;
-      wireMemberEditBar(m.user_id, "dr", () => openMemberDrawer(m.user_id));
-      requestAnimationFrame(() => VGSCharts.drawPlayerTrend($("#chartPlayerTrend"), d.daily_trend || []));
+    try {
+      const d = await apiGet(`/api/members/${userId}`);
+      openFullProfile(d);
     } catch (err) {
-      $("#drawerBody").innerHTML = `<div class="neg">Не удалось загрузить профиль: ${esc(err.message)}</div>`;
+      $("#fullProfileBody").innerHTML = `
+        <div class="profile-hero">
+          <div class="neg">Не удалось загрузить профиль: ${esc(err.message)}</div>
+          <button type="button" id="fpCloseBtn" class="icon-btn" aria-label="Закрыть">✕</button>
+        </div>`;
+      $("#fpCloseBtn")?.addEventListener("click", closeFullProfile);
     }
   }
 
