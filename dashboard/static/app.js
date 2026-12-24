@@ -591,22 +591,22 @@
 
       <div class="grid-2">
         <div class="panel">
-          <div class="panel-head"><h2>⭐ Любимый бравлер</h2><span class="muted small">с иконкой бойца</span></div>
+          <div class="panel-head"><h2>⭐ Любимый бравлер</h2></div>
           ${favHtml}
         </div>
         <div class="panel">
-          <div class="panel-head"><h2>🏆 История побед и профиль BS</h2><span class="muted small">live API</span></div>
+          <div class="panel-head"><h2>🏆 История побед</h2></div>
           ${victoriesHtml}
         </div>
       </div>
 
       <div class="grid-2">
         <div class="panel">
-          <div class="panel-head"><h2>🎯 Сезонный пуш</h2><span class="muted small">что пушит и сколько осталось</span></div>
+          <div class="panel-head"><h2>🎯 Сезонный пуш</h2></div>
           ${pushHtml}
         </div>
         <div class="panel">
-          <div class="panel-head"><h2>💬 Актив в чате и игре</h2><span class="pill">${esc(d.inactive_label || "—")}</span></div>
+          <div class="panel-head"><h2>💬 Активность</h2><span class="pill">${esc(d.inactive_label || "—")}</span></div>
           <div class="stat-tiles">
             <div class="stat-tile"><div class="muted small">Чат (7д)</div><div class="mono"><strong>${fmtNum(ca.messages_7d)}</strong></div><div class="muted small">сообщ.</div></div>
             <div class="stat-tile"><div class="muted small">Чат (всего)</div><div class="mono"><strong>${fmtNum(ca.messages_total)}</strong></div><div class="muted small">${esc((ca.last_message_at || "—").slice(5, 16))}</div></div>
@@ -617,7 +617,7 @@
       </div>
 
       <div class="panel">
-        <div class="panel-head"><h2>⚔️ Активность в игре по окнам</h2><span class="muted small">бои, винрейт и дельта кубков</span></div>
+        <div class="panel-head"><h2>⚔️ Статистика боёв</h2></div>
         <div class="stat-tiles">
           ${tile("24 часа", w24)}
           ${tile("7 дней", w7)}
@@ -628,19 +628,19 @@
 
       <div class="grid-2">
         <div class="panel">
-          <div class="panel-head"><h2>🔥 Топ бойцов профиля</h2><span class="muted small">по кубкам в Brawl Stars</span></div>
+          <div class="panel-head"><h2>🔥 Топ бойцов</h2></div>
           ${bsBrawlersHtml}
         </div>
         <div class="panel">
-          <div class="panel-head"><h2>📈 Дельта кубков за 14 дней</h2><span class="muted small">по истории боёв</span></div>
+          <div class="panel-head"><h2>📈 Дельта кубков за 14 дней</h2></div>
           <div class="chart-well"><canvas id="chartFullPlayerTrend" height="170"></canvas></div>
         </div>
       </div>
 
-      ${(d.twinks || []).length ? `<div class="panel"><div class="panel-head"><h2>👥 Твинки игрока</h2></div><div style="display:flex;flex-wrap:wrap;gap:6px">${d.twinks.map((t) => `<span class="pill">${esc(t.game_nick)} (${esc(t.player_tag)}) · ${fmtNum(t.trophies)} 🏆</span>`).join("")}</div></div>` : ""}
+      ${(d.twinks || []).length ? `<div class="panel"><div class="panel-head"><h2>👥 Твинки</h2></div><div style="display:flex;flex-wrap:wrap;gap:6px">${d.twinks.map((t) => `<span class="pill">${esc(t.game_nick)} (${esc(t.player_tag)}) · ${fmtNum(t.trophies)} 🏆</span>`).join("")}</div></div>` : ""}
 
       <div class="panel">
-        <div class="panel-head"><h2>📜 Последние 25 боёв</h2><span class="muted small">история</span></div>
+        <div class="panel-head"><h2>📜 Последние 25 боёв</h2></div>
         ${battlesHtml}
       </div>
     `;
@@ -683,7 +683,7 @@
           <div class="profile-avatar-fallback">…</div>
           <div>
             <h2 class="profile-name">Загрузка профиля...</h2>
-            <div class="muted mono small">TG ID ${userId} · подтягиваю данные из БД и Brawl Stars API</div>
+            <div class="muted mono small">TG ID ${userId}</div>
           </div>
         </div>
         <div class="profile-hero-actions">
