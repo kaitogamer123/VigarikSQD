@@ -1032,6 +1032,54 @@ button, input, select, textarea {
 .msg-bubble.admin_web { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); border-bottom-right-radius: 5px; }
 .msg-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--ink-muted); }
 .msg-img, .msg-gif { max-width: 300px; max-height: 280px; border-radius: 10px; cursor: zoom-in; object-fit: cover; border: 1px solid var(--hairline); display: block; background: var(--chassis-deep); }
+.msg-react-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 2px; }
+.react-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+.react-trigger {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.msg-bubble:hover .react-trigger, .react-trigger:hover { opacity: 1; background: var(--surface-hover); color: var(--ink); }
+.react-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 5px 6px;
+  border-radius: 12px;
+  background: var(--chassis);
+  border: 1px solid var(--hairline-strong);
+}
+.react-picker[hidden] { display: none; }
+.react-opt {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.react-opt:hover { background: var(--surface-hover); transform: scale(1.12); }
 .gallery-card img, .gallery-card video { width: 100%; height: 155px; object-fit: cover; display: block; background: var(--chassis-deep); }
 .lightbox img, .lightbox video { max-width: 92vw; max-height: 82vh; border-radius: 14px; border: 1px solid var(--hairline-strong); }
 

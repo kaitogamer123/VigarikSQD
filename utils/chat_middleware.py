@@ -192,12 +192,24 @@ class BotOutgoingSessionMiddleware(BaseRequestMiddleware):
                     else:
                         text = str(method.caption or "[Фото от бота]")
                         msg_type = "photo"
+                    tg_msg_id = getattr(result, "message_id", None)
+                    out_file_id = ""
+                    out_mime = ""
+                    if getattr(result, "photo", None):
+                        out_file_id = result.photo[-1].file_id
+                        out_mime = "image/jpeg"
+                    elif getattr(result, "animation", None):
+                        out_file_id = result.animation.file_id
+                        out_mime = result.animation.mime_type or "video/mp4"
                     asyncio.create_task(
                         save_chat_message(
                             user_id=chat_id,
                             direction="out",
                             text=text,
                             msg_type=msg_type,
+                            media_file_id=out_file_id,
+                            media_mime=out_mime,
+                            tg_message_id=tg_msg_id,
                         )
                     )
         except Exception as exc:

@@ -22,7 +22,9 @@ from dashboard.auth import auth_middleware, handle_login_get, handle_login_post,
 from dashboard.chat_api import (
     api_chat_media_file,
     api_chat_messages,
+    api_chat_react,
     api_chat_send,
+    api_chat_tgfile_proxy,
     api_chats_gallery,
     api_chats_list,
 )
@@ -173,9 +175,11 @@ def create_app() -> web.Application:
     # Chats & Media API
     app.router.add_get("/api/chats", api_chats_list)
     app.router.add_get("/api/chats/gallery", api_chats_gallery)
+    app.router.add_get("/api/chats/tgfile/{file_id}", api_chat_tgfile_proxy)
     app.router.add_get("/api/chats/media/{path:.+}", api_chat_media_file)
     app.router.add_get("/api/chats/{id}", api_chat_messages)
     app.router.add_post("/api/chats/{id}/send", api_chat_send)
+    app.router.add_post("/api/chats/{id}/react", api_chat_react)
 
     # Admin API
     app.router.add_post("/api/admin/proposals/{id}/status", handle_proposal_status)

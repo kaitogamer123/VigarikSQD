@@ -1,21 +1,20 @@
-"""API вкладки «Чаты бота»: групповые чаты сверху, личные диалоги по дате, галерея и отправка от бота."""
+"""API вкладки «Чаты бота»: групповые чаты, личные диалоги, облачные медиа Telegram и реакции."""
+import json
 import logging
 import mimetypes
 import sqlite3
-import uuid
-from datetime import datetime
-from pathlib import Path
+import time
+from urllib.parse import quote
 
 import aiohttp
 from aiohttp import FormData, web
 
 import config as bot_config
 from utils.chat_history import (
-    _compress_image_to_webp,
-    enforce_storage_limits_sync,
     get_media_storage_stats,
     init_chat_history_db,
     save_chat_message_sync,
+    update_message_reaction_sync,
 )
 from utils.secrets import get_secret
 
@@ -23,6 +22,19 @@ from .admin_actions import _append_admin_log
 from .config import CHAT_HISTORY_DB, CHAT_MEDIA_DIR, CLAN_LABELS, VIGARIK_DB
 
 logger = logging.getLogger("dashboard.chats")
+
+# RAM-кэш file_id -> (file_path, expires_ts), чтобы не дёргать getFile на каждый запрос
+_tg_file_path_cache: dict[str, tuple[str, float]] = {}
+_TG_CACHE_TTL = 1800  # 30 минут
+
+ALLOWED_REACTIONS = {
+    "", "👍", "👎", "❤️", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢",
+    "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊", "🤡", "🥱", "🥴", "😍", "🐳",
+    "❤️‍🔥", "🌚", "🌭", "💯", "🤣", "⚡", "🍌", "🏆", "💔", "🤨", "😐", "🍓",
+    "🍾", "💋", "🖕", "😈", "😴", "😭", "🤓", "👻", "👨‍💻", "👀", "🎃", "🙈",
+    "😇", "😨", "🤝", "✍️", "🤗", "🫡", "🎅", "🎄", "☃️", "💅", "🤪", "🗿",
+    "🆒", "💘", "🙉", "🦄", "😘", "💊", "🙊", "😎", "👾", "🤷‍♂️", "🤷", "🤷‍♀️",
+}
 
 
 def _pinned_group_chats() -> list[dict]:
@@ -89,6 +101,26 @@ def _members_map() -> dict[int, dict]:
         conn.close()
 
 
+def _build_media_url(row: dict) -> str:
+    fid = (row.get("media_file_id") or "").strip()
+    if fid:
+        mime = (row.get("media_mime") or "").strip()
+        q = f"?mime={quote(mime)}" if mime else ""
+        return f"/api/chats/tgfile/{quote(fid, safe='')}{q}"
+    mp = (row.get("media_path") or "").strip().replace("\\", "/")
+    if mp:
+        return f"/api/chats/media/{mp}"
+    return ""
+
+
+def _parse_reactions(raw) -> list[str]:
+    try:
+        val = json.loads(raw or "[]")
+        return [str(x) for x in val if x] if isinstance(val, list) else []
+    except Exception:
+        return []
+
+
 async def api_chats_list(request: web.Request) -> web.Response:
     """Закреплённые групповые чаты сверху + личные диалоги по дате последнего сообщения + контакты."""
     q = (request.query.get("q") or "").strip().lower()
@@ -100,12 +132,13 @@ async def api_chats_list(request: web.Request) -> web.Response:
 
     conn = _open_chat_db()
     try:
-        where_media = "WHERE TRIM(COALESCE(m.media_path, '')) != ''" if media_only else ""
+        has_media_cond = "(TRIM(COALESCE(m.media_file_id, '')) != '' OR TRIM(COALESCE(m.media_path, '')) != '')"
+        where_media = f"WHERE {has_media_cond}" if media_only else ""
         rows = conn.execute(
             f"""
             SELECT m.user_id,
                    COUNT(*) AS msg_count,
-                   SUM(CASE WHEN TRIM(COALESCE(m.media_path, '')) != '' THEN 1 ELSE 0 END) AS media_count,
+                   SUM(CASE WHEN {has_media_cond} THEN 1 ELSE 0 END) AS media_count,
                    MAX(m.id) AS last_id,
                    MAX(m.created_at) AS last_at
             FROM chat_messages m
@@ -127,13 +160,14 @@ async def api_chats_list(request: web.Request) -> web.Response:
 
     stats_by_uid = {int(r["user_id"]): dict(r) for r in rows}
 
-    # 1. Групповые чаты — всегда сверху в фиксированном порядке
+    # 1. Групповые чаты — всегда сверху
     groups_out = []
     for g in pinned_groups:
         cid = g["user_id"]
         st = stats_by_uid.get(cid, {})
         last = last_map.get(int(st.get("last_id") or 0), {})
-        preview = last.get("text") or ("🎞 GIF / медиа" if last.get("media_path") else "Написать от лица бота")
+        has_med = bool(last.get("media_file_id") or last.get("media_path"))
+        preview = last.get("text") or ("🎞 GIF / медиа" if has_med else "Написать от лица бота")
         if q and q not in g["nick"].lower() and q not in preview.lower():
             continue
         groups_out.append({
@@ -165,7 +199,7 @@ async def api_chats_list(request: web.Request) -> web.Response:
                 continue
 
         preview = last.get("text") or ""
-        if not preview and last.get("media_path"):
+        if not preview and (last.get("media_file_id") or last.get("media_path")):
             preview = "🎞 GIF" if last.get("msg_type") == "animation" else "🖼 Фото / медиа"
 
         dialogs.append({
@@ -183,10 +217,9 @@ async def api_chats_list(request: web.Request) -> web.Response:
             "last_time": last.get("created_at") or "",
         })
 
-    # Гарантированная сортировка по дате последнего сообщения (свежие сверху)
     dialogs.sort(key=lambda d: d["last_time"] or "", reverse=True)
 
-    # 3. Контакты из vigarik.db (кто ещё не писал боту)
+    # 3. Контакты из vigarik.db
     contacts = []
     for uid, mem in m_map.items():
         if uid in seen_uids or uid <= 0:
@@ -232,7 +265,10 @@ async def api_chat_messages(request: web.Request) -> web.Response:
 
     conn = _open_chat_db()
     try:
-        media_sql = "AND TRIM(COALESCE(media_path, '')) != ''" if media_only else ""
+        media_sql = (
+            "AND (TRIM(COALESCE(media_file_id, '')) != '' OR TRIM(COALESCE(media_path, '')) != '')"
+            if media_only else ""
+        )
         rows = conn.execute(
             f"SELECT * FROM chat_messages WHERE user_id = ? {media_sql} ORDER BY id DESC LIMIT ?",
             (peer_id, limit),
@@ -243,8 +279,8 @@ async def api_chat_messages(request: web.Request) -> web.Response:
     messages = []
     for r in reversed(rows):
         d = dict(r)
-        mp = (d.get("media_path") or "").strip().replace("\\", "/")
-        d["media_url"] = f"/api/chats/media/{mp}" if mp else ""
+        d["media_url"] = _build_media_url(d)
+        d["reactions"] = _parse_reactions(d.get("reactions"))
         messages.append(d)
 
     if group_info:
@@ -273,7 +309,7 @@ async def api_chat_messages(request: web.Request) -> web.Response:
 
 
 async def api_chats_gallery(request: web.Request) -> web.Response:
-    """Общая галерея всех сохранённых картинок и гифок, присланных боту."""
+    """Общая галерея всех облачных картинок и гифок из Telegram."""
     limit = max(12, min(int(request.query.get("limit", 80) or 80), 200))
     m_map = _members_map()
     pinned_by_id = {g["user_id"]: g for g in _pinned_group_chats()}
@@ -281,7 +317,8 @@ async def api_chats_gallery(request: web.Request) -> web.Response:
     conn = _open_chat_db()
     try:
         rows = conn.execute(
-            "SELECT * FROM chat_messages WHERE TRIM(COALESCE(media_path, '')) != '' "
+            "SELECT * FROM chat_messages "
+            "WHERE TRIM(COALESCE(media_file_id, '')) != '' OR TRIM(COALESCE(media_path, '')) != '' "
             "ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -294,7 +331,6 @@ async def api_chats_gallery(request: web.Request) -> web.Response:
         uid = int(d["user_id"])
         mem = m_map.get(uid, {})
         grp = pinned_by_id.get(uid)
-        mp = (d.get("media_path") or "").strip().replace("\\", "/")
         author = grp["nick"] if grp else (mem.get("game_nick") or d.get("first_name") or mem.get("username") or f"ID {uid}")
         items.append({
             "id": d["id"],
@@ -305,14 +341,67 @@ async def api_chats_gallery(request: web.Request) -> web.Response:
             "msg_type": d.get("msg_type"),
             "text": d.get("text") or "",
             "media_mime": d.get("media_mime") or "",
-            "media_url": f"/api/chats/media/{mp}",
+            "media_url": _build_media_url(d),
             "created_at": d.get("created_at") or "",
         })
     return web.json_response({"items": items})
 
 
+async def api_chat_tgfile_proxy(request: web.Request) -> web.StreamResponse:
+    """Облачный прокси: стримит файл напрямую из серверов Telegram по file_id (0 МБ на диске VPS)."""
+    file_id = (request.match_info.get("file_id") or "").strip()
+    if not file_id or len(file_id) > 200 or "/" in file_id or ".." in file_id:
+        return web.Response(status=400, text="Invalid file_id")
+
+    token = get_secret("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token or ":" not in token:
+        return web.Response(status=500, text="Bot token missing")
+
+    now = time.time()
+    cached = _tg_file_path_cache.get(file_id)
+    file_path = cached[0] if (cached and cached[1] > now) else ""
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        if not file_path:
+            async with session.get(
+                f"https://api.telegram.org/bot{token}/getFile",
+                params={"file_id": file_id},
+            ) as resp:
+                data = await resp.json()
+            if not data.get("ok") or not (data.get("result") or {}).get("file_path"):
+                return web.Response(status=404, text="Telegram file not found")
+            file_path = data["result"]["file_path"]
+            if len(_tg_file_path_cache) > 500:
+                _tg_file_path_cache.clear()
+            _tg_file_path_cache[file_id] = (file_path, now + _TG_CACHE_TTL)
+
+        async with session.get(f"https://api.telegram.org/file/bot{token}/{file_path}") as tg_resp:
+            if tg_resp.status != 200:
+                _tg_file_path_cache.pop(file_id, None)
+                return web.Response(status=404, text="Telegram file expired")
+
+            mime = (
+                request.query.get("mime")
+                or mimetypes.guess_type(file_path)[0]
+                or tg_resp.headers.get("Content-Type")
+                or "application/octet-stream"
+            )
+            out = web.StreamResponse(
+                status=200,
+                headers={
+                    "Content-Type": mime,
+                    "Cache-Control": "private, max-age=86400",
+                },
+            )
+            await out.prepare(request)
+            async for chunk in tg_resp.content.iter_chunked(65536):
+                await out.write(chunk)
+            await out.write_eof()
+            return out
+
+
 async def api_chat_media_file(request: web.Request) -> web.StreamResponse:
-    """Защищённая отдача файла из chat_media/ (только авторизованному админу)."""
+    """Фоллбек для старых локальных файлов из chat_media/, если такие остались."""
     rel = request.match_info.get("path", "").lstrip("/\\")
     base = CHAT_MEDIA_DIR.resolve()
     try:
@@ -321,12 +410,11 @@ async def api_chat_media_file(request: web.Request) -> web.StreamResponse:
             return web.Response(status=404, text="Not found")
     except Exception:
         return web.Response(status=404, text="Not found")
-
     return web.FileResponse(target)
 
 
 async def api_chat_send(request: web.Request) -> web.Response:
-    """Отправка текста, фото или GIF игроку или в групповой чат от лица бота."""
+    """Отправка текста, фото или GIF игроку или в групповой чат от лица бота (0 МБ на диске)."""
     try:
         chat_id = int(request.match_info["id"])
     except ValueError:
@@ -368,7 +456,6 @@ async def api_chat_send(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Введи текст или прикрепи фото/GIF"}, status=400)
 
     api_base = f"https://api.telegram.org/bot{token}"
-    media_rel_path = ""
     is_gif = bool(
         file_bytes and (
             file_mime in ("image/gif", "video/mp4", "video/webm")
@@ -380,32 +467,18 @@ async def api_chat_send(request: web.Request) -> web.Response:
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as session:
             if file_bytes:
-                month_dir = datetime.now().strftime("%Y-%m")
-                target_dir = CHAT_MEDIA_DIR / month_dir
-                target_dir.mkdir(parents=True, exist_ok=True)
-                ext = Path(file_name).suffix or (".gif" if is_gif else ".jpg")
-                fname = f"bot_{abs(chat_id)}_{int(datetime.now().timestamp())}_{uuid.uuid4().hex[:6]}{ext}"
-                saved_path = target_dir / fname
-                saved_path.write_bytes(file_bytes)
-                if not is_gif:
-                    saved_path, file_mime = _compress_image_to_webp(saved_path)
-                media_rel_path = saved_path.relative_to(CHAT_MEDIA_DIR).as_posix()
-                enforce_storage_limits_sync(False)
-
                 form = FormData()
                 form.add_field("chat_id", str(chat_id))
                 if thread_id > 0:
                     form.add_field("message_thread_id", str(thread_id))
                 if text:
                     form.add_field("caption", text)
-
                 if is_gif:
                     form.add_field("animation", file_bytes, filename=file_name, content_type=file_mime)
                     tg_method = "sendAnimation"
                 else:
                     form.add_field("photo", file_bytes, filename=file_name, content_type=file_mime)
                     tg_method = "sendPhoto"
-
                 async with session.post(f"{api_base}/{tg_method}", data=form) as resp:
                     tg_res = await resp.json()
             else:
@@ -422,13 +495,25 @@ async def api_chat_send(request: web.Request) -> web.Response:
         desc = tg_res.get("description") or "Неизвестная ошибка Telegram"
         return web.json_response({"ok": False, "error": f"Telegram: {desc}"}, status=400)
 
+    res_obj = tg_res.get("result") or {}
+    tg_msg_id = res_obj.get("message_id")
+    saved_file_id = ""
+    if res_obj.get("photo"):
+        saved_file_id = res_obj["photo"][-1].get("file_id") or ""
+        file_mime = "image/jpeg"
+    elif res_obj.get("animation"):
+        saved_file_id = res_obj["animation"].get("file_id") or ""
+        file_mime = res_obj["animation"].get("mime_type") or "video/mp4"
+
     msg_id = save_chat_message_sync(
         user_id=chat_id,
         direction="admin_web",
         text=text,
         msg_type=msg_type,
-        media_path=media_rel_path,
-        media_mime=file_mime if file_bytes else "",
+        media_path="",
+        media_file_id=saved_file_id,
+        media_mime=file_mime if saved_file_id else "",
+        tg_message_id=tg_msg_id,
     )
     _append_admin_log(
         f"Отправил от лица бота в чат {chat_id}{f' (топик {thread_id})' if thread_id else ''}: "
@@ -438,5 +523,55 @@ async def api_chat_send(request: web.Request) -> web.Response:
     return web.json_response({
         "ok": True,
         "id": msg_id,
-        "media_url": f"/api/chats/media/{media_rel_path}" if media_rel_path else "",
+        "tg_message_id": tg_msg_id,
     })
+
+
+async def api_chat_react(request: web.Request) -> web.Response:
+    """Поставить или снять реакцию от лица бота на сообщение через Telegram setMessageReaction."""
+    try:
+        chat_id = int(request.match_info["id"])
+    except ValueError:
+        return web.json_response({"ok": False, "error": "Некорректный ID чата"}, status=400)
+
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Некорректный JSON"}, status=400)
+
+    try:
+        tg_message_id = int(body.get("message_id"))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "Некорректный message_id"}, status=400)
+
+    emoji = str(body.get("emoji") or "").strip()
+    if emoji not in ALLOWED_REACTIONS:
+        return web.json_response({"ok": False, "error": "Эта реакция не поддерживается Telegram Bot API"}, status=400)
+
+    token = get_secret("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token or ":" not in token:
+        return web.json_response({"ok": False, "error": "TELEGRAM_BOT_TOKEN не найден"}, status=500)
+
+    reaction_list = [{"type": "emoji", "emoji": emoji}] if emoji else []
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.post(
+                f"https://api.telegram.org/bot{token}/setMessageReaction",
+                json={
+                    "chat_id": chat_id,
+                    "message_id": tg_message_id,
+                    "reaction": reaction_list,
+                },
+            ) as resp:
+                tg_res = await resp.json()
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": f"Сбой сети Telegram: {exc}"}, status=502)
+
+    if not tg_res.get("ok"):
+        return web.json_response({"ok": False, "error": f"Telegram: {tg_res.get('description', 'ошибка')}"}, status=400)
+
+    update_message_reaction_sync(chat_id, tg_message_id, emoji)
+    _append_admin_log(
+        f"Реакция от бота в чате {chat_id} на msg #{tg_message_id}: {emoji or 'снята'}"
+    )
+    return web.json_response({"ok": True, "emoji": emoji})

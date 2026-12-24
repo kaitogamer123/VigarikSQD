@@ -909,7 +909,7 @@
     });
     const data = await apiGet(`/api/chats?${qs}`);
     if (data.storage) {
-      $("#chatStorageBadge").textContent = `Медиа: ${data.storage.used_mb} / ${data.storage.limit_mb} МБ (${data.storage.file_count} шт · TTL ${data.storage.ttl_days}д)`;
+      $("#chatStorageBadge").textContent = `☁️ Облако Telegram · ${data.storage.file_count} медиа · 0 МБ на диске`;
     }
 
     const groups = data.groups || [];
@@ -1013,6 +1013,7 @@
 
     $("#chatSendForm").hidden = false;
 
+    const QUICK_REACTIONS = ["👍", "❤️", "🔥", "😂", "😮", "😢", "👏", "⚡", "🏆", "👀", "🤝", "🗿", "🤡", "👎"];
     const msgs = data.messages || [];
     const box = $("#chatMessagesBox");
     box.innerHTML = msgs.length
@@ -1032,6 +1033,18 @@
                 mediaHtml = `<a class="pill" href="${esc(m.media_url)}" target="_blank" rel="noopener">📎 Скачать вложение (${esc(m.msg_type)})</a>`;
               }
             }
+            const tgMid = m.tg_message_id;
+            const curReacts = Array.isArray(m.reactions) ? m.reactions : [];
+            const reactBar = tgMid
+              ? `<div class="msg-react-bar">
+                  ${curReacts.map((em) => `<button type="button" class="react-badge" data-mid="${tgMid}" data-em="" title="Снять реакцию">${esc(em)}</button>`).join("")}
+                  <button type="button" class="react-trigger" data-mid="${tgMid}" title="Поставить реакцию от бота">+☺</button>
+                  <div class="react-picker" id="rpick-${tgMid}" hidden>
+                    ${QUICK_REACTIONS.map((em) => `<button type="button" class="react-opt" data-mid="${tgMid}" data-em="${em}">${em}</button>`).join("")}
+                    <button type="button" class="react-opt muted" data-mid="${tgMid}" data-em="" title="Снять реакцию">✕</button>
+                  </div>
+                </div>`
+              : "";
             return `
               <div class="msg-bubble ${esc(m.direction)}">
                 <div class="msg-meta">
@@ -1040,6 +1053,7 @@
                 </div>
                 ${mediaHtml}
                 ${m.text ? `<div style="white-space:pre-wrap">${esc(m.text)}</div>` : ""}
+                ${reactBar}
               </div>`;
           })
           .join("")
@@ -1047,6 +1061,31 @@
 
     $$("#chatMessagesBox .msg-img, #chatMessagesBox .msg-gif").forEach((el) => {
       el.addEventListener("click", () => openLightbox(el.getAttribute("src"), el.dataset.cap, el.dataset.video === "1"));
+    });
+
+    $$("#chatMessagesBox .react-trigger").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const pk = $(`#rpick-${btn.dataset.mid}`);
+        if (!pk) return;
+        const wasHidden = pk.hidden;
+        $$("#chatMessagesBox .react-picker").forEach((pEl) => { pEl.hidden = true; });
+        pk.hidden = !wasHidden;
+      });
+    });
+
+    $$("#chatMessagesBox .react-opt, #chatMessagesBox .react-badge").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mid = Number(btn.dataset.mid);
+        const em = btn.dataset.em || "";
+        try {
+          await apiPost(`/api/chats/${uid}/react`, { message_id: mid, emoji: em });
+          toast(em ? `Реакция ${em} поставлена` : "Реакция снята");
+          loadChatMessages(uid, false);
+        } catch (err) {
+          toast(`Реакция не поставлена: ${err.message}`, true);
+        }
+      });
     });
 
     if (scrollToBottom) box.scrollTop = box.scrollHeight;
