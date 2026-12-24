@@ -283,11 +283,25 @@ async def api_chat_messages(request: web.Request) -> web.Response:
         conn.close()
 
     messages = []
+    by_tg_id: dict[int, dict] = {}
     for r in reversed(rows):
         d = dict(r)
         d["media_url"] = _build_media_url(d)
         d["reactions"] = _parse_reactions(d.get("reactions"))
+        if d.get("tg_message_id"):
+            by_tg_id[int(d["tg_message_id"])] = d
         messages.append(d)
+
+    for d in messages:
+        rtid = d.get("reply_to_tg_id")
+        if rtid and int(rtid) in by_tg_id:
+            orig = by_tg_id[int(rtid)]
+            d["reply_preview"] = {
+                "author": orig.get("first_name") or orig.get("username") or ("Бот" if orig.get("direction") != "in" else "Игрок"),
+                "text": (orig.get("text") or f"[{orig.get('msg_type')}]")[:80],
+            }
+        else:
+            d["reply_preview"] = None
 
     if group_info:
         peer = {
@@ -448,6 +462,7 @@ async def api_chat_send(request: web.Request) -> web.Response:
 
     text = ""
     thread_id = 0
+    reply_to_id = 0
     file_bytes: bytes | None = None
     file_name = ""
     file_mime = "image/jpeg"
@@ -461,6 +476,9 @@ async def api_chat_send(request: web.Request) -> web.Response:
             elif part.name == "thread_id":
                 raw_tid = (await part.text()).strip()
                 thread_id = int(raw_tid) if raw_tid.isdigit() else 0
+            elif part.name == "reply_to_message_id":
+                raw_rid = (await part.text()).strip()
+                reply_to_id = int(raw_rid) if raw_rid.isdigit() else 0
             elif part.name == "photo":
                 file_name = part.filename or "media.jpg"
                 file_mime = part.headers.get("Content-Type") or mimetypes.guess_type(file_name)[0] or "image/jpeg"
@@ -473,6 +491,8 @@ async def api_chat_send(request: web.Request) -> web.Response:
         text = str(body.get("text") or "").strip()
         raw_tid = str(body.get("thread_id") or "").strip()
         thread_id = int(raw_tid) if raw_tid.isdigit() else 0
+        raw_rid = str(body.get("reply_to_message_id") or "").strip()
+        reply_to_id = int(raw_rid) if raw_rid.isdigit() else 0
 
     if not text and not file_bytes:
         return web.json_response({"ok": False, "error": "Введи текст или прикрепи фото/GIF"}, status=400)
@@ -493,6 +513,8 @@ async def api_chat_send(request: web.Request) -> web.Response:
                 form.add_field("chat_id", str(chat_id))
                 if thread_id > 0:
                     form.add_field("message_thread_id", str(thread_id))
+                if reply_to_id > 0:
+                    form.add_field("reply_to_message_id", str(reply_to_id))
                 if text:
                     form.add_field("caption", text)
                 if is_gif:
@@ -507,6 +529,8 @@ async def api_chat_send(request: web.Request) -> web.Response:
                 payload = {"chat_id": chat_id, "text": text}
                 if thread_id > 0:
                     payload["message_thread_id"] = thread_id
+                if reply_to_id > 0:
+                    payload["reply_to_message_id"] = reply_to_id
                 async with session.post(f"{api_base}/sendMessage", json=payload) as resp:
                     tg_res = await resp.json()
     except Exception as exc:
@@ -536,6 +560,7 @@ async def api_chat_send(request: web.Request) -> web.Response:
         media_file_id=saved_file_id,
         media_mime=file_mime if saved_file_id else "",
         tg_message_id=tg_msg_id,
+        reply_to_tg_id=reply_to_id if reply_to_id > 0 else None,
     )
     _append_admin_log(
         f"Отправил от лица бота в чат {chat_id}{f' (топик {thread_id})' if thread_id else ''}: "

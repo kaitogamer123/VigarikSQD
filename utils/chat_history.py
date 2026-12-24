@@ -68,6 +68,8 @@ def init_chat_history_db() -> None:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN tg_message_id INTEGER")
         if "reactions" not in cols:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN reactions TEXT DEFAULT '[]'")
+        if "reply_to_tg_id" not in cols:
+            conn.execute("ALTER TABLE chat_messages ADD COLUMN reply_to_tg_id INTEGER")
 
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id "
@@ -113,6 +115,7 @@ def save_chat_message_sync(
     media_file_id: str = "",
     media_mime: str = "",
     tg_message_id: Optional[int] = None,
+    reply_to_tg_id: Optional[int] = None,
 ) -> int:
     init_chat_history_db()
     conn = _connect()
@@ -121,8 +124,9 @@ def save_chat_message_sync(
             """
             INSERT INTO chat_messages
                 (user_id, username, first_name, direction, msg_type, text,
-                 media_path, media_file_id, media_mime, tg_message_id, reactions, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
+                 media_path, media_file_id, media_mime, tg_message_id, reactions,
+                 reply_to_tg_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
             """,
             (
                 int(user_id),
@@ -135,6 +139,7 @@ def save_chat_message_sync(
                 str(media_file_id or ""),
                 str(media_mime or ""),
                 int(tg_message_id) if tg_message_id else None,
+                int(reply_to_tg_id) if reply_to_tg_id else None,
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             ),
         )
@@ -290,6 +295,7 @@ async def save_chat_message(
     media_file_id: str = "",
     media_mime: str = "",
     tg_message_id: Optional[int] = None,
+    reply_to_tg_id: Optional[int] = None,
 ) -> int:
     return await asyncio.to_thread(
         save_chat_message_sync,
@@ -303,6 +309,7 @@ async def save_chat_message(
         media_file_id,
         media_mime,
         tg_message_id,
+        reply_to_tg_id,
     )
 
 
@@ -346,6 +353,7 @@ async def record_incoming_message(message: Message, tracked_group_ids: set[int] 
     msg_type, file_id, mime = _extract_media_info(message)
     text = message.text or message.caption or ""
 
+    reply_to_id = getattr(getattr(message, "reply_to_message", None), "message_id", None)
     await save_chat_message(
         user_id=peer_id,
         direction="in",
@@ -357,4 +365,5 @@ async def record_incoming_message(message: Message, tracked_group_ids: set[int] 
         media_file_id=file_id or "",
         media_mime=mime or "",
         tg_message_id=message.message_id,
+        reply_to_tg_id=reply_to_id,
     )

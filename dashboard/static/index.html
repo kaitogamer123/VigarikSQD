@@ -438,6 +438,14 @@
                 <div class="muted small" style="margin:auto">Выбери групповой чат или игрока слева, чтобы прочитать переписку или написать от лица бота.</div>
               </div>
 
+              <div id="chatReplyBar" class="chat-reply-bar" hidden>
+                <div class="chat-reply-info">
+                  <strong id="chatReplyAuthor" class="small"></strong>
+                  <span id="chatReplyText" class="muted small"></span>
+                </div>
+                <button type="button" id="chatReplyCancel" class="icon-btn" style="width:26px;height:26px" title="Отменить ответ">✕</button>
+              </div>
+
               <form id="chatSendForm" class="chat-composer" hidden>
                 <label class="icon-btn chat-attach" title="Прикрепить картинку или GIF">
                   <input type="file" id="chatPhotoInput" accept="image/*,video/mp4,.gif,.webm" hidden />

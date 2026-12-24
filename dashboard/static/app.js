@@ -11,6 +11,7 @@
     activeChatUid: null,
     chatMode: "dialogs",
     chatPollTimer: null,
+    replyTo: null,
   };
 
   const TAB_TITLES = {
@@ -902,6 +903,19 @@
     }, 5000);
   }
 
+  function setReplyTarget(mid, author, text) {
+    state.replyTo = { mid, author, text };
+    $("#chatReplyAuthor").textContent = `↩ Ответ для ${author}`;
+    $("#chatReplyText").textContent = text || "[Медиа]";
+    $("#chatReplyBar").hidden = false;
+    $("#chatTextInput").focus();
+  }
+
+  function clearReplyTarget() {
+    state.replyTo = null;
+    $("#chatReplyBar").hidden = true;
+  }
+
   async function loadChatDialogs() {
     const qs = new URLSearchParams({
       q: $("#chatSearch").value.trim(),
@@ -980,6 +994,7 @@
     $$("#chatDialogsList .chat-peer-row").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.activeChatUid = Number(btn.dataset.uid);
+        clearReplyTarget();
         $$("#chatDialogsList .chat-peer-row").forEach((b) => b.classList.toggle("active", b === btn));
         loadChatMessages(state.activeChatUid, true);
       });
@@ -1035,10 +1050,15 @@
             }
             const tgMid = m.tg_message_id;
             const curReacts = Array.isArray(m.reactions) ? m.reactions : [];
+            const replyQuote = m.reply_preview
+              ? `<div class="msg-reply-quote"><strong>${esc(m.reply_preview.author)}:</strong> ${esc(m.reply_preview.text)}</div>`
+              : "";
+            const replySnippet = (m.text || (m.media_url ? `[${m.msg_type}]` : "")).slice(0, 70);
             const reactBar = tgMid
               ? `<div class="msg-react-bar">
                   ${curReacts.map((em) => `<button type="button" class="react-badge" data-mid="${tgMid}" data-em="" title="Снять реакцию">${esc(em)}</button>`).join("")}
-                  <button type="button" class="react-trigger" data-mid="${tgMid}" title="Поставить реакцию от бота">+☺</button>
+                  <button type="button" class="react-trigger btn-reply-msg" data-mid="${tgMid}" data-author="${esc(roleTag)}" data-text="${esc(replySnippet)}" title="Ответить на это сообщение">↩</button>
+                  <button type="button" class="react-trigger btn-react-toggle" data-mid="${tgMid}" title="Поставить реакцию от бота">+☺</button>
                   <div class="react-picker" id="rpick-${tgMid}" hidden>
                     ${QUICK_REACTIONS.map((em) => `<button type="button" class="react-opt" data-mid="${tgMid}" data-em="${em}">${em}</button>`).join("")}
                     <button type="button" class="react-opt muted" data-mid="${tgMid}" data-em="" title="Снять реакцию">✕</button>
@@ -1051,6 +1071,7 @@
                   <span>${esc(roleTag)}</span>
                   <span class="mono">${esc((m.created_at || "").slice(5, 16))}</span>
                 </div>
+                ${replyQuote}
                 ${mediaHtml}
                 ${m.text ? `<div style="white-space:pre-wrap">${esc(m.text)}</div>` : (!mediaHtml && m.msg_type && m.msg_type !== "text" ? `<div class="muted small">[${esc(m.msg_type === "photo" ? "Фото (до перехода на облако)" : m.msg_type)}]</div>` : "")}
                 ${reactBar}
@@ -1063,7 +1084,11 @@
       el.addEventListener("click", () => openLightbox(el.getAttribute("src"), el.dataset.cap, el.dataset.video === "1"));
     });
 
-    $$("#chatMessagesBox .react-trigger").forEach((btn) => {
+    $$("#chatMessagesBox .btn-reply-msg").forEach((btn) => {
+      btn.addEventListener("click", () => setReplyTarget(Number(btn.dataset.mid), btn.dataset.author, btn.dataset.text));
+    });
+
+    $$("#chatMessagesBox .btn-react-toggle").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const pk = $(`#rpick-${btn.dataset.mid}`);
@@ -1367,12 +1392,14 @@
       btn.textContent = "⏳";
       const topicSel = $("#chatTopicSelect");
       const threadId = !topicSel.hidden && topicSel.value ? Number(topicSel.value) : 0;
+      const replyId = state.replyTo ? state.replyTo.mid : 0;
       try {
         let resp;
         if (file) {
           const fd = new FormData();
           fd.append("text", text);
           if (threadId > 0) fd.append("thread_id", String(threadId));
+          if (replyId > 0) fd.append("reply_to_message_id", String(replyId));
           fd.append("photo", file);
           resp = await fetch(`/api/chats/${state.activeChatUid}/send`, {
             method: "POST",
@@ -1385,7 +1412,7 @@
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
-            body: JSON.stringify({ text, thread_id: threadId }),
+            body: JSON.stringify({ text, thread_id: threadId, reply_to_message_id: replyId }),
           });
         }
         const js = await resp.json().catch(() => ({}));
@@ -1393,6 +1420,7 @@
         $("#chatTextInput").value = "";
         fileInput.value = "";
         $("#chatAttachName").hidden = true;
+        clearReplyTarget();
         toast("Отправлено от лица бота");
         await loadChatMessages(state.activeChatUid, true);
         loadChatDialogs();
@@ -1403,6 +1431,7 @@
         btn.textContent = "Отправить";
       }
     });
+    $("#chatReplyCancel").addEventListener("click", clearReplyTarget);
     $("#lightboxClose").addEventListener("click", closeLightbox);
     $("#lightbox").addEventListener("click", (e) => { if (e.target === $("#lightbox")) closeLightbox(); });
 
